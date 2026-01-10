@@ -162,7 +162,7 @@ fn queue_terminated_for_deletion<T: Config>(contract: &Contract<T>) -> Result<()
 }
 
 /// Sets the dust of `address` so that receiving `dust` makes the transfer mint a plank.
-fn set_dust_so_transfer_mints<T: Config>(address: &H160, dust: u32) {
+fn set_dust_so_transfer_mints<T: Config>(address: &H160, dust: u64) {
 	AccountInfoOf::<T>::mutate(address, |info| {
 		info.get_or_insert_default().dust = T::NativeToEthRatio::get() - dust;
 	});
@@ -1087,7 +1087,7 @@ mod benchmarks {
 		let value = Pallet::<T>::min_balance();
 		let dust = 42u32 * d;
 		let evm_value =
-			Pallet::<T>::convert_native_to_evm(BalanceWithDust::new_unchecked::<T>(value, dust));
+			Pallet::<T>::convert_native_to_evm(BalanceWithDust::new_unchecked::<T>(value, dust.into()));
 		let caller = whitelisted_caller();
 		T::Currency::set_balance(&caller, caller_funding::<T>());
 		let VmBinaryModule { code, .. } = VmBinaryModule::sized(c);
@@ -1233,7 +1233,7 @@ mod benchmarks {
 		let value = Pallet::<T>::min_balance();
 		let dust = 42u32 * d;
 		let evm_value =
-			Pallet::<T>::convert_native_to_evm(BalanceWithDust::new_unchecked::<T>(value, dust));
+			Pallet::<T>::convert_native_to_evm(BalanceWithDust::new_unchecked::<T>(value, dust.into()));
 
 		// need to pass the overdraw check
 		<T as Config>::FeeInfo::deposit_txfee(
@@ -1683,7 +1683,7 @@ mod benchmarks {
 		build_runtime!(runtime, contract, memory: [[0u8;32], ]);
 		contract.set_balance(BalanceWithDust::new_unchecked::<T>(
 			Pallet::<T>::min_balance() * 2u32.into(),
-			42u32,
+			42u64,
 		));
 		// A `transfer` or `send` receiver runs on a stipend too small for a storage read, and must
 		// still be able to read its own balance. In a contract called without value by another
@@ -3216,7 +3216,7 @@ mod benchmarks {
 			do_call,
 			assert_transferred,
 			value: 0u32,
-			dust: 0u32,
+			dust: 0u64,
 			input_len: i,
 			callee_exists: true
 		);
@@ -3241,7 +3241,7 @@ mod benchmarks {
 			do_call,
 			assert_transferred,
 			value: 1_000_000u32,
-			dust: 100u32 * d,
+			dust: 100u64 * u64::from(d),
 			input_len: 0u32,
 			callee_exists: false
 		);
@@ -3266,7 +3266,7 @@ mod benchmarks {
 			do_call,
 			assert_transferred,
 			value: 1_000_000u32,
-			dust: 100u32 * d,
+			dust: 100u64 * u64::from(d),
 			input_len: 0u32,
 			callee_exists: true
 		);
@@ -3478,7 +3478,7 @@ mod benchmarks {
 			do_instantiate,
 			assert_instantiated,
 			value: 0u32,
-			dust: 0u32,
+			dust: 0u64,
 			input_len: i
 		);
 
@@ -3502,7 +3502,7 @@ mod benchmarks {
 			do_instantiate,
 			assert_instantiated,
 			value: 1_000_000u32,
-			dust: 100u32 * d,
+			dust: 100u64 * u64::from(d),
 			input_len: 0u32
 		);
 
@@ -3604,7 +3604,7 @@ mod benchmarks {
 			do_instantiate,
 			assert_instantiated,
 			value: 0u32,
-			dust: 0u32,
+			dust: 0u64,
 			init_code_len: i
 		);
 
@@ -3628,7 +3628,7 @@ mod benchmarks {
 			do_instantiate,
 			assert_instantiated,
 			value: 1_000_000u32,
-			dust: 100u32 * d,
+			dust: 100u64 * u64::from(d),
 			init_code_len: BENCH_MIN_EVM_INIT_CODE_LEN
 		);
 
