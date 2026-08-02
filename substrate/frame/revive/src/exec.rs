@@ -1212,6 +1212,13 @@ where
 						},
 					)
 				};
+
+				// A contract here would be permanently shadowed: pre-compiles take precedence on
+				// every lookup, so it could never be called, terminated or refunded.
+				if is_precompile::<T, E>(&address) {
+					return Err(Error::<T>::DuplicateContract.into());
+				}
+				
 				let contract = ContractInfo::new(&address, account_nonce, *executable.code_hash())?;
 				(
 					T::AddressMapper::to_fallback_account_id(&address),
@@ -2043,6 +2050,16 @@ where
 	/// Mutable reference to the current (top) frame.
 	fn top_frame_mut(&mut self) -> &mut Frame<T> {
 		top_frame_mut!(self)
+	}
+
+	/// Code that exists only virtually and is never written to `PristineCode`.
+	fn virtual_code(&self, address: &H160) -> Option<&[u8]> {
+		<AllPrecompiles<T>>::code(address.as_fixed_bytes()).or_else(|| {
+			self.exec_config
+				.mock_handler
+				.as_ref()
+				.and_then(|handler| handler.mocked_code(*address))
+		})
 	}
 
 	/// Iterator over all frames.
