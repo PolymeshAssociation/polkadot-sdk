@@ -2052,16 +2052,6 @@ where
 		top_frame_mut!(self)
 	}
 
-	/// Code that exists only virtually and is never written to `PristineCode`.
-	fn virtual_code(&self, address: &H160) -> Option<&[u8]> {
-		<AllPrecompiles<T>>::code(address.as_fixed_bytes()).or_else(|| {
-			self.exec_config
-				.mock_handler
-				.as_ref()
-				.and_then(|handler| handler.mocked_code(*address))
-		})
-	}
-
 	/// Iterator over all frames.
 	///
 	/// The iterator starts with the top frame and ends with the root frame.
