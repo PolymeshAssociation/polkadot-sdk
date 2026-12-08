@@ -743,16 +743,16 @@ const FOREIGN_LOCK: [u8; 8] = *b"foreign ";
 const SPENDABLE: u128 = 1_000;
 
 /// An amount below one native unit, which only the dust of an account can hold.
-const DUST: u32 = 123_456;
+const DUST: u64 = 123_456;
 
 /// The EVM value of `value` in the native currency plus `dust`.
-fn evm_value(value: u128, dust: u32) -> U256 {
+fn evm_value(value: u128, dust: u64) -> U256 {
 	Pallet::<Test>::convert_native_to_evm(BalanceWithDust::new_unchecked::<Test>(value, dust))
 }
 
 /// The account entry a terminated contract leaves behind: a plain account if `dust` is left on
 /// it, otherwise none.
-fn leftover_account_info(dust: u32) -> Option<AccountInfo<Test>> {
+fn leftover_account_info(dust: u64) -> Option<AccountInfo<Test>> {
 	(dust != 0).then(|| AccountInfo { account_type: AccountType::EOA, dust })
 }
 
@@ -931,7 +931,7 @@ fn precompile_terminate_with_encumbered_balance(
 fn precompile_terminate_with_encumbered_balance_and_late_funds(
 	fixture_type: FixtureType,
 	encumbrance: Encumbrance,
-	(late, late_dust): (u128, u32),
+	(late, late_dust): (u128, u64),
 ) {
 	ExtBuilder::default().existential_deposit(50).build().execute_with(|| {
 		let (caller_addr, addr, account_id) =
@@ -1230,7 +1230,7 @@ fn burned(before: u128) -> u128 {
 )]
 fn precompile_terminate_to_itself_keeps_balance(
 	fixture_type: FixtureType,
-	(encumbrance, spendable, late, dust, left): (Encumbrance, u128, u128, u32, u128),
+	(encumbrance, spendable, late, dust, left): (Encumbrance, u128, u128, u64, u128),
 ) {
 	ExtBuilder::default().existential_deposit(50).build().execute_with(|| {
 		let (caller_addr, addr, account_id) = encumbered_same_tx(fixture_type, encumbrance, late);
@@ -1258,7 +1258,8 @@ fn precompile_terminate_to_itself_keeps_balance(
 		assert!(get_contract_checked(&addr).is_none(), "contract must be deleted");
 		assert_eq!(burned(burned_before), 0, "nothing is burned");
 		assert_eq!(Balances::total_balance(&account_id), left, "balance left on the account");
-		assert_eq!(System::account_exists(&account_id), left != 0, "reaped only when empty");
+		// Account data is never reaped on this chain, so check the provider reference instead.
+		assert_eq!(System::providers(&account_id) > 0, left != 0, "provider kept only if not empty");
 		assert_eq!(Pallet::<Test>::evm_balance(&addr), evm_value(seen, dust), "balance of addr");
 		assert_eq!(AccountInfoOf::<Test>::get(addr), leftover_account_info(dust));
 		assert_eq!(get_balance_on_hold(&storage_hold(), &account_id), 0);
@@ -1277,7 +1278,7 @@ fn precompile_terminate_to_itself_keeps_balance(
 fn same_tx_terminate_to_itself_keeps_balance(
 	fixture_type: FixtureType,
 	method: u8,
-	(value, dust): (u128, u32),
+	(value, dust): (u128, u64),
 ) {
 	let (code, _) = compile_module_with_type("Terminate", fixture_type).unwrap();
 	let (caller_code, _) = compile_module_with_type("TerminateCaller", fixture_type).unwrap();

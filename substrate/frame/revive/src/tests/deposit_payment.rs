@@ -1020,7 +1020,7 @@ fn deletion_queue_keeps_native_deposits_after_pgas_only_contract(fixture_type: F
 fn deletion_queue_clears_native_deposits_of_terminated_contract_with_dust(
 	fixture_type: FixtureType,
 ) {
-	const DUST: u32 = 123_456;
+	const DUST: u64 = 123_456;
 	let (code, _) = compile_module_with_type("ClearableContributorStorage", fixture_type).unwrap();
 	ExtBuilder::default().build().execute_with(|| {
 		Balances::set_balance(&ALICE, 100_000_000_000);

@@ -529,16 +529,17 @@ mod test {
 	}
 
 	#[test]
-	#[cfg(not(feature = "runtime-benchmarks"))]
-	fn unmap_account_dispatchable_blocked_when_auto_map_enabled() {
-		use frame_support::assert_noop;
+	fn unmap_account_dispatchable_is_disabled() {
+		use frame_support::{assert_noop, assert_ok};
 		ExtBuilder::default().build().execute_with(|| {
-			AutoMapFlag::set(true);
+			<Test as Config>::Currency::set_balance(&EVE, 1_000_000);
+			assert_ok!(Pallet::<Test>::map_account(RuntimeOrigin::signed(EVE)));
 
 			assert_noop!(
 				Pallet::<Test>::unmap_account(RuntimeOrigin::signed(EVE)),
-				<Error<Test>>::AutoMappingEnabled,
+				<Error<Test>>::UnmapAccountDisabled,
 			);
+			assert!(<Test as Config>::AddressMapper::is_mapped(&EVE));
 		});
 	}
 

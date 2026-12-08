@@ -1212,6 +1212,13 @@ where
 						},
 					)
 				};
+
+				// A contract here would be permanently shadowed: pre-compiles take precedence on
+				// every lookup, so it could never be called, terminated or refunded.
+				if is_precompile::<T, E>(&address) {
+					return Err(Error::<T>::DuplicateContract.into());
+				}
+				
 				let contract = ContractInfo::new(&address, account_nonce, *executable.code_hash())?;
 				(
 					T::AddressMapper::to_fallback_account_id(&address),
@@ -1432,7 +1439,7 @@ where
 			// We need to make sure that the contract's account exists before calling its
 			// constructor.
 			if entry_point == ExportedFunction::Constructor {
-				if !frame_system::Pallet::<T>::account_exists(&account_id) {
+				if frame_system::Pallet::<T>::providers(&account_id) == 0 {
 					T::Deposit::init_contract(account_id)?;
 				}
 
