@@ -1258,7 +1258,8 @@ fn precompile_terminate_to_itself_keeps_balance(
 		assert!(get_contract_checked(&addr).is_none(), "contract must be deleted");
 		assert_eq!(burned(burned_before), 0, "nothing is burned");
 		assert_eq!(Balances::total_balance(&account_id), left, "balance left on the account");
-		assert_eq!(System::account_exists(&account_id), left != 0, "reaped only when empty");
+		// Account data is never reaped on this chain, so check the provider reference instead.
+		assert_eq!(System::providers(&account_id) > 0, left != 0, "provider kept only if not empty");
 		assert_eq!(Pallet::<Test>::evm_balance(&addr), evm_value(seen, dust), "balance of addr");
 		assert_eq!(AccountInfoOf::<Test>::get(addr), leftover_account_info(dust));
 		assert_eq!(get_balance_on_hold(&storage_hold(), &account_id), 0);
