@@ -57,6 +57,7 @@ blake2 = { optional = true, workspace = true }
 ed25519-zebra = { workspace = true }
 libsecp256k1 = { features = ["static-context"], workspace = true }
 merlin = { workspace = true }
+ml-dsa = { workspace = true }
 schnorrkel = { features = ["preaudit_deprecated"], workspace = true }
 sp-crypto-hashing = { workspace = true }
 # k256 crate, better portability, intended to be used in substrate-runtimes (no-std)

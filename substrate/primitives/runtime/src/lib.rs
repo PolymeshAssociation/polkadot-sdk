@@ -76,10 +76,10 @@ use sp_core::{
 	crypto::{self, ByteArray, FromEntropy},
 	ecdsa, ed25519,
 	hash::{H256, H512},
-	sr25519,
+	ml_dsa65, sr25519,
 };
 
-use alloc::vec;
+use alloc::{boxed::Box, vec};
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use scale_info::TypeInfo;
 
@@ -289,6 +289,31 @@ pub enum MultiSignature {
 	Ecdsa(ecdsa::Signature),
 	/// An ECDSA/SECP256k1 signature but with a different address derivation.
 	Eth(ecdsa::KeccakSignature),
+	/// Polymesh fork: an ML-DSA-65 (FIPS 204) post-quantum signature, bundled with its public
+	/// key. The account id is `ml_dsa65_account_id(public)`.
+	///
+	/// Fixed high codec index so variants added upstream (appended at 4, 5, ...) never collide.
+	/// When rebasing, keep upstream variants *before* this one.
+	#[codec(index = 200)]
+	MlDsa65(Box<ml_dsa65::SignatureWithPublic>),
+}
+
+/// Domain-separation prefix for ML-DSA-65 account ids (Polymesh fork).
+pub const ML_DSA_65_ACCOUNT_ID_PREFIX: &[u8] = b"polymesh:pq:ml-dsa-65:v1";
+
+/// Account id for an ML-DSA-65 public key (Polymesh fork):
+/// `blake2_256(ML_DSA_65_ACCOUNT_ID_PREFIX ++ public_key)`.
+pub fn ml_dsa65_account_id(public: &ml_dsa65::Public) -> AccountId32 {
+	let mut buf = alloc::vec::Vec::with_capacity(ML_DSA_65_ACCOUNT_ID_PREFIX.len() + public.len());
+	buf.extend_from_slice(ML_DSA_65_ACCOUNT_ID_PREFIX);
+	buf.extend_from_slice(public.as_ref());
+	sp_io::hashing::blake2_256(&buf).into()
+}
+
+impl From<ml_dsa65::SignatureWithPublic> for MultiSignature {
+	fn from(x: ml_dsa65::SignatureWithPublic) -> Self {
+		Self::MlDsa65(Box::new(x))
+	}
 }
 
 impl From<ed25519::Signature> for MultiSignature {
@@ -361,6 +386,16 @@ pub enum MultiSigner {
 	/// `pallet_revive`. This means that the same public key controls two accounts. But
 	/// this is already the case due to `pallet_revive`'s address mapping.
 	Eth(ecdsa::KeccakPublic),
+	/// Polymesh fork: an ML-DSA-65 public key. Its account id is a domain-separated hash of the
+	/// key (see [`ml_dsa65_account_id`]).
+	#[codec(index = 200)]
+	MlDsa65(Box<ml_dsa65::Public>),
+}
+
+impl From<ml_dsa65::Public> for MultiSigner {
+	fn from(x: ml_dsa65::Public) -> Self {
+		Self::MlDsa65(Box::new(x))
+	}
 }
 
 impl FromEntropy for MultiSigner {
@@ -389,6 +424,7 @@ impl AsRef<[u8]> for MultiSigner {
 			Self::Sr25519(ref who) => who.as_ref(),
 			Self::Ecdsa(ref who) => who.as_ref(),
 			Self::Eth(ref who) => who.as_ref(),
+			Self::MlDsa65(ref who) => who.as_ref(),
 		}
 	}
 }
@@ -411,6 +447,7 @@ impl traits::IdentifyAccount for MultiSigner {
 				address[..20].copy_from_slice(eth_address);
 				address.into()
 			},
+			Self::MlDsa65(who) => ml_dsa65_account_id(&who),
 		}
 	}
 }
@@ -474,6 +511,9 @@ impl std::fmt::Display for MultiSigner {
 			Self::Sr25519(who) => write!(fmt, "sr25519: {}", who),
 			Self::Ecdsa(who) => write!(fmt, "ecdsa: {}", who),
 			Self::Eth(who) => write!(fmt, "eth: {}", who),
+			Self::MlDsa65(who) => {
+				write!(fmt, "ml-dsa-65: {}", ml_dsa65_account_id(who))
+			},
 		}
 	}
 }
@@ -496,6 +536,11 @@ impl Verify for MultiSignature {
 					.map_or(false, |pubkey| {
 						&MultiSigner::Eth(pubkey.into()).into_account() == signer
 					})
+			},
+			Self::MlDsa65(s) => {
+				// Cheap check first: the bundled key must hash to the claimed account.
+				&ml_dsa65_account_id(&s.public) == signer &&
+					ml_dsa65::verify(&s.signature, msg.get(), &s.public)
 			},
 		}
 	}
@@ -1259,6 +1304,59 @@ mod tests {
 		let multi_sig = MultiSignature::Eth(signature);
 		let multi_signer = MultiSigner::Eth(pair.public());
 		assert!(multi_sig.verify(msg, &multi_signer.into_account()));
+	}
+
+	#[test]
+	fn multi_signature_ml_dsa65_verify_works() {
+		let msg = &b"test-message"[..];
+		let pair = ml_dsa65::Pair::from_seed(&[42u8; 32]);
+		let other = ml_dsa65::Pair::from_seed(&[43u8; 32]);
+
+		let multi_sig = MultiSignature::from(pair.sign_with_public(msg));
+		let account = MultiSigner::from(pair.public()).into_account();
+		assert_eq!(account, ml_dsa65_account_id(&pair.public()));
+		assert!(multi_sig.verify(msg, &account));
+		// Wrong message.
+		assert!(!multi_sig.verify(&b"other"[..], &account));
+		// Signature with the right key but claimed for another account.
+		let other_account = MultiSigner::from(other.public()).into_account();
+		assert!(!multi_sig.verify(msg, &other_account));
+		// Swapping in another key (key no longer matches the account).
+		let forged = MultiSignature::from(ml_dsa65::SignatureWithPublic {
+			public: other.public(),
+			signature: pair.sign(msg),
+		});
+		assert!(!forged.verify(msg, &account));
+		// ML-DSA account ids never equal the raw-key account of another scheme.
+		assert_ne!(&account.as_ref()[..], &pair.public().as_ref()[..32]);
+	}
+
+	#[test]
+	fn multi_signature_encoding_is_backward_compatible() {
+		// Existing variants keep their upstream indices 0..=3.
+		let sr = sr25519::Pair::from_seed(&[1u8; 32]);
+		let enc = MultiSignature::from(sr.sign(b"m")).encode();
+		assert_eq!(enc[0], 1);
+		assert_eq!(enc.len(), 65);
+		let ed = ed25519::Pair::from_seed(&[1u8; 32]);
+		assert_eq!(MultiSignature::from(ed.sign(b"m")).encode()[0], 0);
+		assert_eq!(MultiSigner::from(sr.public()).encode()[0], 1);
+
+		// The PQ variant uses index 200 and round-trips.
+		let pq = ml_dsa65::Pair::from_seed(&[2u8; 32]);
+		let sig = MultiSignature::from(pq.sign_with_public(b"m"));
+		let enc = sig.encode();
+		assert_eq!(enc[0], 200);
+		assert_eq!(
+			enc.len(),
+			1 + ml_dsa65::PUBLIC_KEY_SERIALIZED_SIZE + ml_dsa65::SIGNATURE_SERIALIZED_SIZE
+		);
+		assert_eq!(MultiSignature::decode(&mut &enc[..]).unwrap(), sig);
+		assert_eq!(MultiSigner::from(pq.public()).encode()[0], 200);
+		assert_eq!(
+			MultiSignature::max_encoded_len(),
+			1 + ml_dsa65::PUBLIC_KEY_SERIALIZED_SIZE + ml_dsa65::SIGNATURE_SERIALIZED_SIZE
+		);
 	}
 
 	#[test]

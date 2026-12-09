@@ -75,6 +75,7 @@ pub mod bls;
 pub mod crypto_bytes;
 pub mod ecdsa;
 pub mod ed25519;
+pub mod ml_dsa65;
 pub mod paired_crypto;
 pub mod sr25519;
 
