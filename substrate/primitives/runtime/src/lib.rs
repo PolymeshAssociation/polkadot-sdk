@@ -88,6 +88,8 @@ pub mod generic;
 pub mod legacy;
 mod multiaddress;
 pub mod offchain;
+#[cfg(feature = "pq")]
+pub mod pq;
 pub mod proving_trie;
 pub mod runtime_logger;
 #[cfg(feature = "std")]
