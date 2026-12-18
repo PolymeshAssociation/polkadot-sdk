@@ -18,8 +18,9 @@
 //! Post-quantum (PQ) account signatures: [`PqMultiSignature`] and [`PqMultiSigner`].
 //!
 //! They extend [`MultiSignature`] / [`MultiSigner`] (same encoding for the classical variants,
-//! codec indices 0-3) with one variant per enabled post-quantum scheme (codec indices 200+) and
-//! 2-of-2 hybrid keys (index 210). Each scheme has its own Cargo feature (`ml-dsa-44`,
+//! codec indices 0-3) with one variant per enabled post-quantum scheme and 2-of-2 hybrid keys,
+//! continuing the codec indices: ML-DSA-44 4, ML-DSA-65 5, ML-DSA-87 6, FN-DSA-512 7,
+//! FN-DSA-1024 8, hybrid 9. Each scheme has its own Cargo feature (`ml-dsa-44`,
 //! `ml-dsa-65`, `ml-dsa-87`, `fn-dsa-512`, `fn-dsa-1024`); `pq-recommended` enables ML-DSA-65
 //! and ML-DSA-87, `pq-extended` all of them. A variant's codec index doesn't depend on which
 //! schemes are enabled.
@@ -111,7 +112,7 @@ pub const PQ_MARKER: [u8; 8] = [0x9f, 0xb3, 0x20, 0x21, 0x6d, 0x81, 0xbe, 0x78];
 pub const PQ_MARKER_RANGE: core::ops::Range<usize> = 16..24;
 
 /// The codec index of the hybrid variants of [`PqMultiSigner`] and [`PqMultiSignature`].
-pub const HYBRID_INDEX: u8 = 210;
+pub const HYBRID_INDEX: u8 = 9;
 
 /// Does `account` carry [`PQ_MARKER`] (a native PQ account)? Then no classical signature is
 /// accepted for it.
@@ -194,25 +195,25 @@ pub fn pq_signed_message(
 	TypeInfo,
 )]
 pub enum PqPublicKey {
+	/// An ML-DSA-44 public key.
+	#[cfg(feature = "ml-dsa-44")]
+	#[codec(index = 4)]
+	MlDsa44(Box<ml_dsa44::Public>),
 	/// An ML-DSA-65 public key.
 	#[cfg(feature = "ml-dsa-65")]
-	#[codec(index = 200)]
+	#[codec(index = 5)]
 	MlDsa65(Box<ml_dsa65::Public>),
 	/// An ML-DSA-87 public key.
 	#[cfg(feature = "ml-dsa-87")]
-	#[codec(index = 201)]
+	#[codec(index = 6)]
 	MlDsa87(Box<ml_dsa87::Public>),
 	/// An FN-DSA-512 public key.
 	#[cfg(feature = "fn-dsa-512")]
-	#[codec(index = 202)]
+	#[codec(index = 7)]
 	FnDsa512(Box<fn_dsa512::Public>),
-	/// An ML-DSA-44 public key.
-	#[cfg(feature = "ml-dsa-44")]
-	#[codec(index = 204)]
-	MlDsa44(Box<ml_dsa44::Public>),
 	/// An FN-DSA-1024 public key.
 	#[cfg(feature = "fn-dsa-1024")]
-	#[codec(index = 205)]
+	#[codec(index = 8)]
 	FnDsa1024(Box<fn_dsa1024::Public>),
 }
 
@@ -222,25 +223,25 @@ pub enum PqPublicKey {
 	Eq, PartialEq, Clone, Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, Debug, TypeInfo,
 )]
 pub enum PqSignature {
+	/// An ML-DSA-44 signature.
+	#[cfg(feature = "ml-dsa-44")]
+	#[codec(index = 4)]
+	MlDsa44(Box<ml_dsa44::Signature>),
 	/// An ML-DSA-65 signature.
 	#[cfg(feature = "ml-dsa-65")]
-	#[codec(index = 200)]
+	#[codec(index = 5)]
 	MlDsa65(Box<ml_dsa65::Signature>),
 	/// An ML-DSA-87 signature.
 	#[cfg(feature = "ml-dsa-87")]
-	#[codec(index = 201)]
+	#[codec(index = 6)]
 	MlDsa87(Box<ml_dsa87::Signature>),
 	/// An FN-DSA-512 signature.
 	#[cfg(feature = "fn-dsa-512")]
-	#[codec(index = 202)]
+	#[codec(index = 7)]
 	FnDsa512(Box<fn_dsa512::Signature>),
-	/// An ML-DSA-44 signature.
-	#[cfg(feature = "ml-dsa-44")]
-	#[codec(index = 204)]
-	MlDsa44(Box<ml_dsa44::Signature>),
 	/// An FN-DSA-1024 signature.
 	#[cfg(feature = "fn-dsa-1024")]
-	#[codec(index = 205)]
+	#[codec(index = 8)]
 	FnDsa1024(Box<fn_dsa1024::Signature>),
 }
 
@@ -248,16 +249,16 @@ impl PqPublicKey {
 	/// The scheme's codec index.
 	pub fn tag(&self) -> u8 {
 		match self {
-			#[cfg(feature = "ml-dsa-65")]
-			Self::MlDsa65(_) => 200,
-			#[cfg(feature = "ml-dsa-87")]
-			Self::MlDsa87(_) => 201,
-			#[cfg(feature = "fn-dsa-512")]
-			Self::FnDsa512(_) => 202,
 			#[cfg(feature = "ml-dsa-44")]
-			Self::MlDsa44(_) => 204,
+			Self::MlDsa44(_) => 4,
+			#[cfg(feature = "ml-dsa-65")]
+			Self::MlDsa65(_) => 5,
+			#[cfg(feature = "ml-dsa-87")]
+			Self::MlDsa87(_) => 6,
+			#[cfg(feature = "fn-dsa-512")]
+			Self::FnDsa512(_) => 7,
 			#[cfg(feature = "fn-dsa-1024")]
-			Self::FnDsa1024(_) => 205,
+			Self::FnDsa1024(_) => 8,
 		}
 	}
 
@@ -324,16 +325,16 @@ impl PqSignature {
 	/// The scheme's codec index.
 	pub fn tag(&self) -> u8 {
 		match self {
-			#[cfg(feature = "ml-dsa-65")]
-			Self::MlDsa65(_) => 200,
-			#[cfg(feature = "ml-dsa-87")]
-			Self::MlDsa87(_) => 201,
-			#[cfg(feature = "fn-dsa-512")]
-			Self::FnDsa512(_) => 202,
 			#[cfg(feature = "ml-dsa-44")]
-			Self::MlDsa44(_) => 204,
+			Self::MlDsa44(_) => 4,
+			#[cfg(feature = "ml-dsa-65")]
+			Self::MlDsa65(_) => 5,
+			#[cfg(feature = "ml-dsa-87")]
+			Self::MlDsa87(_) => 6,
+			#[cfg(feature = "fn-dsa-512")]
+			Self::FnDsa512(_) => 7,
 			#[cfg(feature = "fn-dsa-1024")]
-			Self::FnDsa1024(_) => 205,
+			Self::FnDsa1024(_) => 8,
 		}
 	}
 }
@@ -551,28 +552,28 @@ pub enum PqMultiSigner {
 	/// An ECDSA/secp256k1 public key with an Ethereum-derived account id.
 	#[codec(index = 3)]
 	Eth(ecdsa::KeccakPublic),
+	/// An ML-DSA-44 public key.
+	#[cfg(feature = "ml-dsa-44")]
+	#[codec(index = 4)]
+	MlDsa44(Box<ml_dsa44::Public>),
 	/// An ML-DSA-65 public key.
 	#[cfg(feature = "ml-dsa-65")]
-	#[codec(index = 200)]
+	#[codec(index = 5)]
 	MlDsa65(Box<ml_dsa65::Public>),
 	/// An ML-DSA-87 public key.
 	#[cfg(feature = "ml-dsa-87")]
-	#[codec(index = 201)]
+	#[codec(index = 6)]
 	MlDsa87(Box<ml_dsa87::Public>),
 	/// An FN-DSA-512 public key.
 	#[cfg(feature = "fn-dsa-512")]
-	#[codec(index = 202)]
+	#[codec(index = 7)]
 	FnDsa512(Box<fn_dsa512::Public>),
-	/// An ML-DSA-44 public key.
-	#[cfg(feature = "ml-dsa-44")]
-	#[codec(index = 204)]
-	MlDsa44(Box<ml_dsa44::Public>),
 	/// An FN-DSA-1024 public key.
 	#[cfg(feature = "fn-dsa-1024")]
-	#[codec(index = 205)]
+	#[codec(index = 8)]
 	FnDsa1024(Box<fn_dsa1024::Public>),
 	/// A 2-of-2 hybrid key (registered for an upgraded classical account).
-	#[codec(index = 210)]
+	#[codec(index = 9)]
 	Hybrid(Box<HybridKey>),
 }
 
@@ -825,28 +826,28 @@ pub enum PqMultiSignature {
 	/// An ECDSA/secp256k1 signature with an Ethereum-derived account id.
 	#[codec(index = 3)]
 	Eth(ecdsa::KeccakSignature),
+	/// An ML-DSA-44 signature, with or without the signer's public key.
+	#[cfg(feature = "ml-dsa-44")]
+	#[codec(index = 4)]
+	MlDsa44(Box<SignatureWithKey<ml_dsa44::Public, ml_dsa44::Signature>>),
 	/// An ML-DSA-65 signature, with or without the signer's public key.
 	#[cfg(feature = "ml-dsa-65")]
-	#[codec(index = 200)]
+	#[codec(index = 5)]
 	MlDsa65(Box<SignatureWithKey<ml_dsa65::Public, ml_dsa65::Signature>>),
 	/// An ML-DSA-87 signature, with or without the signer's public key.
 	#[cfg(feature = "ml-dsa-87")]
-	#[codec(index = 201)]
+	#[codec(index = 6)]
 	MlDsa87(Box<SignatureWithKey<ml_dsa87::Public, ml_dsa87::Signature>>),
 	/// An FN-DSA-512 signature, with or without the signer's public key.
 	#[cfg(feature = "fn-dsa-512")]
-	#[codec(index = 202)]
+	#[codec(index = 7)]
 	FnDsa512(Box<SignatureWithKey<fn_dsa512::Public, fn_dsa512::Signature>>),
-	/// An ML-DSA-44 signature, with or without the signer's public key.
-	#[cfg(feature = "ml-dsa-44")]
-	#[codec(index = 204)]
-	MlDsa44(Box<SignatureWithKey<ml_dsa44::Public, ml_dsa44::Signature>>),
 	/// An FN-DSA-1024 signature, with or without the signer's public key.
 	#[cfg(feature = "fn-dsa-1024")]
-	#[codec(index = 205)]
+	#[codec(index = 8)]
 	FnDsa1024(Box<SignatureWithKey<fn_dsa1024::Public, fn_dsa1024::Signature>>),
 	/// A 2-of-2 hybrid signature for an upgraded account.
-	#[codec(index = 210)]
+	#[codec(index = 9)]
 	Hybrid(Box<HybridSignature>),
 }
 
@@ -1208,9 +1209,9 @@ mod tests {
 		assert!(!PqMultiSigner::from(MultiSigner::from(ec.public())).can_upgrade(&who));
 	}
 
-	/// The same values as the Polymesh PoC (`polymesh-signatures` known answers).
+	/// Fixed values: the `//Alice` account ids and key hashes for each scheme.
 	#[test]
-	fn known_answers_match_poc() {
+	fn known_answers() {
 		let h = |b: &[u8]| hex(sp_io::hashing::blake2_256(b));
 		let pair = alice();
 		let who = PqMultiSigner::from(pair.public()).into_account();
@@ -1218,8 +1219,8 @@ mod tests {
 		assert_eq!(
 			[hex(who), h(&sig.encode())],
 			[
-				"4a0cd0d09e018143a21510f7f927a8b19fb320216d81be7841f8d6be60e0c1da",
-				"746fb8c6d10cc76edab6990aacba4bb32e874f080ce1a8c2290068c9dd49c169",
+				"aa7e722d85c716725eefc991928d44c29fb320216d81be787319eef0d8c9afa8",
+				"a8a4cbf295bdc1e8ce3270d2649085107fc96a87301086181b384b0934cd0854",
 			]
 		);
 		let ec = sr25519::Pair::from_string("//Alice", None).unwrap();
@@ -1231,15 +1232,15 @@ mod tests {
 		assert_eq!(
 			[hex(key.key_hash()), h(&pq_half.encode())],
 			[
-				"064397953dda4f13c8213d27dd861d9e41704d3a5f74b622ca90088e7674e17a",
-				"7be856368151982d9d9afba96b7dc98e2c92e23e2d6909983abfd16eb41aac82",
+				"9fbe3d524360e5d72291bfc0255d17bab2b99a5ad83c677b197597eb8b0a032a",
+				"5e2d5a2a8d65bbe895f779f6be8e244606216bb7b73e6d2a1e3a161001c0b82d",
 			]
 		);
 	}
 
 	#[cfg(all(feature = "ml-dsa-87", feature = "fn-dsa-512"))]
 	#[test]
-	fn known_answers_match_poc_other_schemes() {
+	fn known_answers_other_schemes() {
 		use sp_core::{fn_dsa512, ml_dsa87};
 		let h = |b: &[u8]| hex(sp_io::hashing::blake2_256(b));
 		let md87 = ml_dsa87::Pair::from_string("//Alice", None).unwrap();
@@ -1258,8 +1259,8 @@ mod tests {
 		assert_eq!(
 			[hex(&who), h(&sig.encode())],
 			[
-				"35ae4954184e0de556c4918ad5119aec9fb320216d81be78f2ff950aa9935db0",
-				"63dd57e528506ad17a2b3068105c678b81b13901a250cec4b5ba561f7962a87a",
+				"5c8666451c563c75eec5cc8dfc80410d9fb320216d81be7884a2d3de29fe70d5",
+				"78a46e871f9e313eeb1fe57f88d1b50f027a4425f305042a95be147be0ba354a",
 			]
 		);
 		assert!(sig.verify(&b"kat"[..], &who));
@@ -1280,8 +1281,8 @@ mod tests {
 		assert_eq!(
 			[hex(&who), h(&sig.encode())],
 			[
-				"1c4a15da53c2aa1544105134519d86cb9fb320216d81be78a1df2bae97db1bb4",
-				"1fdb537b66ac2a56098580567e37f5cbf91980d5a2a32b15904c758dfea5c959",
+				"354e866550ec474c4105849e717556689fb320216d81be78073eaf33e5e1029a",
+				"b6b29549aae326d3f74cb78699b40698db4a417a8c34c27fcb5d034e4e994c6f",
 			]
 		);
 		assert!(sig.verify(&b"kat"[..], &who));
