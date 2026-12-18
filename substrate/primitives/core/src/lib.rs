@@ -75,7 +75,31 @@ pub mod bls;
 pub mod crypto_bytes;
 pub mod ecdsa;
 pub mod ed25519;
+#[cfg(any(feature = "fn-dsa-512", feature = "fn-dsa-1024"))]
+#[macro_use]
+mod fn_dsa;
+#[cfg(feature = "fn-dsa-1024")]
+pub mod fn_dsa1024;
+#[cfg(feature = "fn-dsa-512")]
+pub mod fn_dsa512;
+#[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65", feature = "ml-dsa-87"))]
+#[macro_use]
+mod ml_dsa;
+#[cfg(feature = "ml-dsa-44")]
+pub mod ml_dsa44;
+#[cfg(feature = "ml-dsa-65")]
+pub mod ml_dsa65;
+#[cfg(feature = "ml-dsa-87")]
+pub mod ml_dsa87;
 pub mod paired_crypto;
+#[cfg(any(
+	feature = "ml-dsa-44",
+	feature = "ml-dsa-65",
+	feature = "ml-dsa-87",
+	feature = "fn-dsa-512",
+	feature = "fn-dsa-1024"
+))]
+pub mod pq;
 pub mod sr25519;
 
 #[cfg(feature = "bls-experimental")]

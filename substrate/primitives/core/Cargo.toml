@@ -71,6 +71,19 @@ w3f-bls = { optional = true, workspace = true }
 # bandersnatch crypto
 ark-vrf = { optional = true, workspace = true, features = ["bandersnatch", "ring"] }
 
+# post-quantum crypto: ML-DSA (FIPS 204), portable code only (no SIMD), so native and runtime
+# builds run the same code
+libcrux-ml-dsa = { optional = true, workspace = true }
+# post-quantum crypto: FN-DSA (draft FIPS 206); verification is integer-only
+fn-dsa-comm = { optional = true, workspace = true }
+fn-dsa-kgen = { optional = true, workspace = true }
+fn-dsa-vrfy = { optional = true, workspace = true }
+rand_chacha = { optional = true, workspace = true }
+
+# FN-DSA signing uses hardware floating point on riscv64, which PolkaVM lacks: no signing there.
+[target.'cfg(not(target_env = "polkavm"))'.dependencies]
+fn-dsa-sign = { optional = true, workspace = true }
+
 [target.'cfg(not(substrate_runtime))'.dependencies]
 sp-externalities = { workspace = true, default-features = false }
 futures = { version = "0.3.30", default-features = false, features = ["alloc"] }
@@ -78,8 +91,12 @@ dyn-clone = "1.0.17"
 
 [dev-dependencies]
 criterion = { workspace = true, default-features = true }
+# Differential tests against an independent ML-DSA implementation.
+ml-dsa = { workspace = true, features = ["alloc"] }
 regex = { workspace = true }
 serde_json = { workspace = true, default-features = true }
+# Builds the ML-DSA forgeries in the degenerate-key regression tests.
+sha3 = { workspace = true, default-features = true }
 
 [features]
 default = ["std"]
@@ -103,6 +120,7 @@ std = [
 	"libsecp256k1/std",
 	"log/std",
 	"merlin/std",
+	"rand_chacha?/std",
 	"parking_lot",
 	"primitive-types/byteorder",
 	"primitive-types/rustc-hex",
@@ -153,6 +171,29 @@ full_crypto = [
 # It should not be used in production since the implementation and interface may still
 # be subject to significant changes.
 bls-experimental = ["sha2", "w3f-bls"]
+
+# Post-quantum signature schemes. Each scheme has its own feature, so a chain enables only the
+# schemes it accepts. They should not be used in production yet: the interfaces may still change.
+#
+# Recommended: ML-DSA-65 and ML-DSA-87 (FIPS 204, final; NIST categories 3 and 5).
+pq-recommended = ["ml-dsa-65", "ml-dsa-87"]
+# Extended: the recommended schemes, ML-DSA-44 (NIST category 2) and FN-DSA-512 and FN-DSA-1024
+# (draft FIPS 206: the key and signature encodings may still change). FN-DSA signatures use the
+# fixed-size padded format only ("Falcon-padded-512/1024": 666 and 1280 bytes).
+pq-extended = ["fn-dsa-1024", "fn-dsa-512", "ml-dsa-44", "pq-recommended"]
+ml-dsa-44 = ["libcrux-ml-dsa/mldsa44"]
+ml-dsa-65 = ["libcrux-ml-dsa/mldsa65"]
+ml-dsa-87 = ["libcrux-ml-dsa/mldsa87"]
+fn-dsa-512 = ["fn-dsa"]
+fn-dsa-1024 = ["fn-dsa"]
+# The FN-DSA code shared by `fn-dsa-512` and `fn-dsa-1024`; enables no scheme by itself.
+fn-dsa = [
+	"fn-dsa-comm",
+	"fn-dsa-kgen",
+	"fn-dsa-sign",
+	"fn-dsa-vrfy",
+	"rand_chacha",
+]
 
 # This feature adds Bandersnatch crypto primitives.
 # It should not be used in production since the implementation and interface may still

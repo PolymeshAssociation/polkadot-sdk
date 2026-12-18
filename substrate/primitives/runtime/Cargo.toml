@@ -92,6 +92,24 @@ serde = [
 	"sp-weights/serde",
 ]
 
+# Post-quantum account signatures (`pq` module), one feature per scheme (see the same features of
+# `sp-core`). `pq` is enabled by each scheme feature; on its own it is a compile error.
+pq = []
+pq-recommended = ["ml-dsa-65", "ml-dsa-87", "sp-core/pq-recommended", "sp-io/pq-recommended"]
+pq-extended = [
+	"fn-dsa-1024",
+	"fn-dsa-512",
+	"ml-dsa-44",
+	"pq-recommended",
+	"sp-core/pq-extended",
+	"sp-io/pq-extended",
+]
+ml-dsa-44 = ["pq", "sp-core/ml-dsa-44", "sp-io/ml-dsa-44"]
+ml-dsa-65 = ["pq", "sp-core/ml-dsa-65", "sp-io/ml-dsa-65"]
+ml-dsa-87 = ["pq", "sp-core/ml-dsa-87", "sp-io/ml-dsa-87"]
+fn-dsa-512 = ["pq", "sp-core/fn-dsa-512", "sp-io/fn-dsa-512"]
+fn-dsa-1024 = ["pq", "sp-core/fn-dsa-1024", "sp-io/fn-dsa-1024"]
+
 # This feature adds BLS crypto primitives.
 # It should not be used in production since the implementation and interface may still
 # be subject to significant changes.

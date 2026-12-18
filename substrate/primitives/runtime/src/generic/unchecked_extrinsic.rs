@@ -496,7 +496,10 @@ where
 					CallAndMaybeEncoded { encoded: self.encoded_call, call: self.function },
 					tx_ext,
 				)?;
-				if !raw_payload.using_encoded(|payload| signature.verify(payload, &signed)) {
+				if !raw_payload.using_encoded(|payload| {
+					signature
+						.verify_with_account_keys(payload, &signed, |who| lookup.account_key(who))
+				}) {
 					return Err(InvalidTransaction::BadProof.into());
 				}
 				let (function, tx_ext, _) = raw_payload.deconstruct();

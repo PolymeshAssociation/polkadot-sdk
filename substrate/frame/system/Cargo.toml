@@ -59,3 +59,21 @@ runtime-benchmarks = [
 ]
 try-runtime = ["frame-support/try-runtime", "sp-runtime/try-runtime"]
 experimental = ["frame-support/experimental"]
+
+# Post-quantum account keys (the `AccountKeys` registry and its calls), one feature per accepted
+# scheme (see the same features of `sp-runtime`). `pq` is enabled by each scheme feature; on its
+# own it is a compile error.
+pq = ["sp-runtime/pq"]
+pq-recommended = ["ml-dsa-65", "ml-dsa-87", "sp-runtime/pq-recommended"]
+pq-extended = [
+	"fn-dsa-1024",
+	"fn-dsa-512",
+	"ml-dsa-44",
+	"pq-recommended",
+	"sp-runtime/pq-extended",
+]
+ml-dsa-44 = ["pq", "sp-runtime/ml-dsa-44"]
+ml-dsa-65 = ["pq", "sp-runtime/ml-dsa-65"]
+ml-dsa-87 = ["pq", "sp-runtime/ml-dsa-87"]
+fn-dsa-512 = ["pq", "sp-runtime/fn-dsa-512"]
+fn-dsa-1024 = ["pq", "sp-runtime/fn-dsa-1024"]
