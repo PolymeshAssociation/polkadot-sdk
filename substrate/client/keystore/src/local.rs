@@ -41,7 +41,34 @@ sp_keystore::bls_experimental_enabled! {
 use sp_core::{bls381, ecdsa_bls381, KeccakHasher, proof_of_possession::ProofOfPossessionGenerator};
 }
 
+sp_keystore::ml_dsa44_enabled! {
+use sp_core::ml_dsa44;
+}
+
+sp_keystore::ml_dsa65_enabled! {
+use sp_core::ml_dsa65;
+}
+
+sp_keystore::ml_dsa87_enabled! {
+use sp_core::ml_dsa87;
+}
+
+sp_keystore::fn_dsa512_enabled! {
+use sp_core::fn_dsa512;
+}
+
+sp_keystore::fn_dsa1024_enabled! {
+use sp_core::fn_dsa1024;
+}
+
 use crate::{Error, Result};
+
+/// The usual file-name length limit (ext4, XFS, Btrfs, APFS, NTFS).
+const MAX_FILE_NAME_LEN: usize = 255;
+
+/// The suffix of a key file named after a hash of its public key (see
+/// [`KeystoreInner::key_file_path`]).
+const HASHED_SUFFIX: &str = ".hashed";
 
 /// A local based keystore that is either memory-based or filesystem-based.
 pub struct LocalKeystore(RwLock<KeystoreInner>);
@@ -349,6 +376,141 @@ impl Keystore for LocalKeystore {
 		}
 	}
 
+	sp_keystore::ml_dsa44_enabled! {
+		fn ml_dsa44_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa44::Public> {
+			self.public_keys::<ml_dsa44::Pair>(key_type)
+		}
+
+		/// Generate a new `ML-DSA-44` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn ml_dsa44_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<ml_dsa44::Public, TraitError> {
+			self.generate_new::<ml_dsa44::Pair>(key_type, seed)
+		}
+
+		fn ml_dsa44_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &ml_dsa44::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<ml_dsa44::Signature>, TraitError> {
+			self.sign::<ml_dsa44::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::ml_dsa65_enabled! {
+		fn ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa65::Public> {
+			self.public_keys::<ml_dsa65::Pair>(key_type)
+		}
+
+		/// Generate a new `ML-DSA-65` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn ml_dsa65_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<ml_dsa65::Public, TraitError> {
+			self.generate_new::<ml_dsa65::Pair>(key_type, seed)
+		}
+
+		fn ml_dsa65_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &ml_dsa65::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<ml_dsa65::Signature>, TraitError> {
+			self.sign::<ml_dsa65::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::ml_dsa87_enabled! {
+		fn ml_dsa87_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa87::Public> {
+			self.public_keys::<ml_dsa87::Pair>(key_type)
+		}
+
+		/// Generate a new `ML-DSA-87` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn ml_dsa87_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<ml_dsa87::Public, TraitError> {
+			self.generate_new::<ml_dsa87::Pair>(key_type, seed)
+		}
+
+		fn ml_dsa87_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &ml_dsa87::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<ml_dsa87::Signature>, TraitError> {
+			self.sign::<ml_dsa87::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::fn_dsa512_enabled! {
+		fn fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa512::Public> {
+			self.public_keys::<fn_dsa512::Pair>(key_type)
+		}
+
+		/// Generate a new `FN-DSA-512` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn fn_dsa512_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<fn_dsa512::Public, TraitError> {
+			self.generate_new::<fn_dsa512::Pair>(key_type, seed)
+		}
+
+		fn fn_dsa512_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &fn_dsa512::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<fn_dsa512::Signature>, TraitError> {
+			self.sign::<fn_dsa512::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::fn_dsa1024_enabled! {
+		fn fn_dsa1024_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa1024::Public> {
+			self.public_keys::<fn_dsa1024::Pair>(key_type)
+		}
+
+		/// Generate a new `FN-DSA-1024` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn fn_dsa1024_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<fn_dsa1024::Public, TraitError> {
+			self.generate_new::<fn_dsa1024::Pair>(key_type, seed)
+		}
+
+		fn fn_dsa1024_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &fn_dsa1024::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<fn_dsa1024::Signature>, TraitError> {
+			self.sign::<fn_dsa1024::Pair>(key_type, public, msg)
+		}
+	}
+
 	sp_keystore::bls_experimental_enabled! {
 		fn bls381_public_keys(&self, key_type: KeyTypeId) -> Vec<bls381::Public> {
 			self.public_keys::<bls381::Pair>(key_type)
@@ -501,7 +663,7 @@ impl KeystoreInner {
 	/// Places it into the file system store, if a path is configured.
 	fn insert(&self, key_type: KeyTypeId, suri: &str, public: &[u8]) -> Result<()> {
 		if let Some(path) = self.key_file_path(public, key_type) {
-			Self::write_to_file(path, suri)?;
+			Self::write_key_file(path, suri, public)?;
 		}
 
 		Ok(())
@@ -514,7 +676,7 @@ impl KeystoreInner {
 	fn generate_by_type<Pair: CorePair>(&mut self, key_type: KeyTypeId) -> Result<Pair> {
 		let (pair, phrase, _) = Pair::generate_with_phrase(self.password());
 		if let Some(path) = self.key_file_path(pair.public().as_slice(), key_type) {
-			Self::write_to_file(path, &phrase)?;
+			Self::write_key_file(path, &phrase, pair.public().as_slice())?;
 		} else {
 			self.insert_ephemeral_pair(&pair, &phrase, key_type);
 		}
@@ -522,8 +684,39 @@ impl KeystoreInner {
 		Ok(pair)
 	}
 
+	/// Write the key file `file` for `public`: the JSON string `suri`, or for a file named after
+	/// a hash of the key, the JSON object `{"suri": suri, "public": "<hex public key>"}`.
+	fn write_key_file(file: PathBuf, suri: &str, public: &[u8]) -> Result<()> {
+		if Self::is_hashed_key_file(&file) {
+			let data = serde_json::json!({
+				"suri": suri,
+				"public": array_bytes::bytes2hex("", public),
+			});
+			return Self::write_to_file(file, &data);
+		}
+		Self::write_to_file(file, &serde_json::Value::from(suri))
+	}
+
+	/// Is `file` named after a hash of its public key?
+	fn is_hashed_key_file(file: &std::path::Path) -> bool {
+		file.file_name()
+			.and_then(|n| n.to_str())
+			.map_or(false, |n| n.ends_with(HASHED_SUFFIX))
+	}
+
+	/// Read a key file named after a hash of its public key: `(suri, public key)`.
+	fn read_hashed_key_file(file: &std::path::Path) -> Result<(String, Vec<u8>)> {
+		let content: serde_json::Value = serde_json::from_reader(&File::open(file)?)?;
+		let field = |name: &str| content.get(name).and_then(|v| v.as_str());
+		let (Some(suri), Some(public)) = (field("suri"), field("public")) else {
+			return Err(Error::InvalidPhrase);
+		};
+		let public = array_bytes::hex2bytes(public).map_err(|_| Error::InvalidPhrase)?;
+		Ok((suri.into(), public))
+	}
+
 	/// Write the given `data` to `file`.
-	fn write_to_file(file: PathBuf, data: &str) -> Result<()> {
+	fn write_to_file(file: PathBuf, data: &serde_json::Value) -> Result<()> {
 		let mut file = File::create(file)?;
 
 		#[cfg(target_family = "unix")]
@@ -562,12 +755,15 @@ impl KeystoreInner {
 			return Ok(None);
 		};
 
-		if path.exists() {
+		if !path.exists() {
+			Ok(None)
+		} else if Self::is_hashed_key_file(&path) {
+			let (suri, stored) = Self::read_hashed_key_file(&path)?;
+			Ok((stored == public).then_some(suri))
+		} else {
 			let file = File::open(path)?;
 
 			serde_json::from_reader(&file).map_err(Into::into).map(Some)
-		} else {
-			Ok(None)
 		}
 	}
 
@@ -595,11 +791,23 @@ impl KeystoreInner {
 	/// Get the file path for the given public key and key type.
 	///
 	/// Returns `None` if the keystore only exists in-memory and there isn't any path to provide.
+	///
+	/// The file name is the hex key type followed by the hex public key, and the file holds the
+	/// JSON string of the key's SURI. A public key too long for that to fit in a file name (the
+	/// post-quantum keys, up to 2592 bytes) is named after its hash instead: the hex key type, the
+	/// hex `blake2_256` of the public key and [`HASHED_SUFFIX`]; that file holds the JSON object
+	/// `{"suri": ..., "public": "<hex public key>"}`. Older versions skip such files, since their
+	/// names aren't hex.
 	fn key_file_path(&self, public: &[u8], key_type: KeyTypeId) -> Option<PathBuf> {
 		let mut buf = self.path.as_ref()?.clone();
 		let key_type = array_bytes::bytes2hex("", &key_type.0);
-		let key = array_bytes::bytes2hex("", public);
-		buf.push(key_type + key.as_str());
+		if key_type.len() + 2 * public.len() <= MAX_FILE_NAME_LEN {
+			let key = array_bytes::bytes2hex("", public);
+			buf.push(key_type + key.as_str());
+		} else {
+			let hash = array_bytes::bytes2hex("", sp_core::hashing::blake2_256(public));
+			buf.push(key_type + hash.as_str() + HASHED_SUFFIX);
+		}
 		Some(buf)
 	}
 
@@ -619,6 +827,17 @@ impl KeystoreInner {
 
 				// skip directories and non-unicode file names (hex is unicode)
 				if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+					if let Some(stem) = name.strip_suffix(HASHED_SUFFIX) {
+						// A key named after its hash: the public key is in the file.
+						match array_bytes::hex2bytes(stem) {
+							Ok(ref hex) if hex.len() == 4 + 32 && hex[0..4] == key_type.0 => {
+								let (_, public) = Self::read_hashed_key_file(&path)?;
+								public_keys.push(public);
+							},
+							_ => {},
+						}
+						continue;
+					}
 					match array_bytes::hex2bytes(name) {
 						Ok(ref hex) if hex.len() > 4 => {
 							if hex[0..4] != key_type.0 {
@@ -674,6 +893,51 @@ mod tests {
 		fn generate<Pair: AppPair>(&mut self) -> Result<Pair> {
 			self.generate_by_type::<Pair::Generic>(Pair::ID).map(Into::into)
 		}
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-65")]
+	fn post_quantum_keys_in_memory_and_on_disk() {
+		use sp_core::ml_dsa65;
+		let store = LocalKeystore::in_memory();
+		let public = store.ml_dsa65_generate_new(TEST_KEY_TYPE, None).unwrap();
+		assert_eq!(store.ml_dsa65_public_keys(TEST_KEY_TYPE), vec![public]);
+		let sig = store.ml_dsa65_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ml_dsa65::Pair::verify(&sig, b"msg", &public));
+
+		// On disk, a post-quantum key file is named after a hash of the public key.
+		let temp_dir = TempDir::new().unwrap();
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		let public = store.ml_dsa65_generate_new(TEST_KEY_TYPE, None).unwrap();
+		let classical = store.sr25519_generate_new(TEST_KEY_TYPE, None).unwrap();
+		let names: Vec<String> = fs::read_dir(temp_dir.path())
+			.unwrap()
+			.map(|e| e.unwrap().file_name().into_string().unwrap())
+			.collect();
+		assert_eq!(names.len(), 2);
+		assert!(names.iter().all(|n| n.len() <= MAX_FILE_NAME_LEN));
+		assert!(names.iter().any(|n| n.ends_with(HASHED_SUFFIX)));
+		assert!(names.contains(
+			&(array_bytes::bytes2hex("", &TEST_KEY_TYPE.0) +
+				&array_bytes::bytes2hex("", classical.0))
+		));
+
+		// A fresh keystore on the same directory finds and uses both keys.
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		assert_eq!(store.ml_dsa65_public_keys(TEST_KEY_TYPE), vec![public]);
+		assert!(store.has_keys(&[(public.to_raw_vec(), TEST_KEY_TYPE)]));
+		let sig = store.ml_dsa65_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ml_dsa65::Pair::verify(&sig, b"msg", &public));
+		assert!(store.sr25519_sign(TEST_KEY_TYPE, &classical, b"msg").unwrap().is_some());
+		// Another key type doesn't see it.
+		assert!(store.ml_dsa65_public_keys(KeyTypeId(*b"othr")).is_empty());
+
+		// `insert` (SURI and public key) works too.
+		let alice = ml_dsa65::Pair::from_string("//Alice", None).unwrap().public();
+		store.insert(TEST_KEY_TYPE, "//Alice", alice.as_ref()).unwrap();
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		assert_eq!(store.ml_dsa65_public_keys(TEST_KEY_TYPE).len(), 2);
+		assert!(store.ml_dsa65_sign(TEST_KEY_TYPE, &alice, b"msg").unwrap().is_some());
 	}
 
 	#[test]

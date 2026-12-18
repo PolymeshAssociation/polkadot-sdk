@@ -81,6 +81,17 @@ pub trait WeightInfo {
 	fn kill_prefix(p: u32, ) -> Weight;
 	fn authorize_upgrade() -> Weight;
 	fn apply_authorized_upgrade() -> Weight;
+	/// Not benchmarked yet: a conservative estimate (two PQ signature checks, two reads and a
+	/// write of up to about 2.7 KB).
+	#[cfg(feature = "pq")]
+	fn upgrade_account_key() -> Weight {
+		Weight::from_parts(2_000_000_000, 6_000)
+	}
+	/// Not benchmarked yet: a conservative estimate (a read and a write of up to about 2.7 KB).
+	#[cfg(feature = "pq")]
+	fn register_account_key() -> Weight {
+		Weight::from_parts(500_000_000, 6_000)
+	}
 }
 
 /// Weights for `frame_system` using the Substrate node and recommended hardware.

@@ -83,11 +83,7 @@ macro_rules! impl_fn_dsa {
 		#[doc = concat!("An ", $name, " public key.")]
 		pub type Public = PublicBytes<PUBLIC_KEY_SERIALIZED_SIZE, $tag>;
 
-		#[doc = concat!(
-					"An ",
-					$name,
-					" signature in the padded format (always [`SIGNATURE_SERIALIZED_SIZE`] bytes)."
-				)]
+		/// A signature in the padded format: always [`SIGNATURE_SERIALIZED_SIZE`] bytes.
 		pub type Signature = SignatureBytes<SIGNATURE_SERIALIZED_SIZE, $tag>;
 
 		/// Proof of possession is a signature, as for ed25519.

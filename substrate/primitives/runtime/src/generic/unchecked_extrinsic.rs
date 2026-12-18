@@ -674,7 +674,9 @@ where
 				let payload =
 					if payload.len() > 256 { blake2_256(&payload).to_vec() } else { payload };
 
-				if !signature.verify(payload.as_ref(), &signed) {
+				if !signature.verify_with_account_keys(payload.as_ref(), &signed, |who| {
+					lookup.account_key(who)
+				}) {
 					return Err(InvalidTransaction::BadProof.into());
 				}
 
