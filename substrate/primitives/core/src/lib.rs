@@ -85,6 +85,8 @@ pub mod fn_dsa512;
 #[cfg(any(feature = "ml-dsa-44", feature = "ml-dsa-65", feature = "ml-dsa-87"))]
 #[macro_use]
 mod ml_dsa;
+#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+pub mod hybrid;
 #[cfg(feature = "ml-dsa-44")]
 pub mod ml_dsa44;
 #[cfg(feature = "ml-dsa-65")]

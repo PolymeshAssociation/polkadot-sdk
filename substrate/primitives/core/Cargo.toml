@@ -186,6 +186,9 @@ ml-dsa-65 = ["libcrux-ml-dsa/mldsa65"]
 ml-dsa-87 = ["libcrux-ml-dsa/mldsa87"]
 fn-dsa-512 = ["fn-dsa"]
 fn-dsa-1024 = ["fn-dsa"]
+# Hybrid ed25519 + post-quantum schemes (RFC 10073), one per post-quantum scheme.
+hybrid-ed25519-ml-dsa-65 = ["ml-dsa-65"]
+hybrid-ed25519-fn-dsa-512 = ["fn-dsa-512"]
 # The FN-DSA code shared by `fn-dsa-512` and `fn-dsa-1024`; enables no scheme by itself.
 fn-dsa = [
 	"fn-dsa-comm",

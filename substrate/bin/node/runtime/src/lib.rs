@@ -84,7 +84,12 @@ use pallet_assets_precompiles::{InlineIdConfig, ERC20};
 use pallet_broker::{CoreAssignment, CoreIndex, CoretimeInterface, PartsOf57600, TaskId};
 use pallet_election_provider_multi_phase::{GeometricDepositBase, SolutionAccuracyOf};
 use pallet_identity::legacy::IdentityInfo;
-use pallet_im_online::sr25519::AuthorityId as ImOnlineId;
+/// The ImOnline authority id selected by the PQ feature.
+#[cfg(feature = "pq-fn-dsa")]
+pub use pallet_im_online::fn_dsa512::AuthorityId as ImOnlineId;
+/// The ImOnline authority id selected by the PQ feature.
+#[cfg(not(feature = "pq-fn-dsa"))]
+pub use pallet_im_online::ml_dsa65::AuthorityId as ImOnlineId;
 use pallet_nfts::PalletFeatures;
 use pallet_nis::WithMaximumOf;
 use pallet_nomination_pools::PoolId;
@@ -562,13 +567,25 @@ impl pallet_babe::Config for Runtime {
 	type WeightInfo = ();
 	type MaxAuthorities = MaxAuthorities;
 	type MaxNominators = MaxNominators;
-	type KeyOwnerProof = sp_session::MembershipProof;
-	type EquivocationReportSystem =
-		pallet_babe::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
+	type KeyOwnerProof = pallet_pq_seal::equivocation::PqKeyOwnerProof;
+	type EquivocationReportSystem = pallet_pq_seal::equivocation::PqBabeEquivocationReportSystem<
+		Self,
+		pallet_babe::EquivocationReportSystem<
+			Self,
+			Offences,
+			pallet_pq_seal::equivocation::PqKeyOwnerProofSystem<Historical>,
+			ReportLongevity,
+		>,
+	>;
 }
 
 parameter_types! {
 	pub const IndexDeposit: Balance = 1 * DOLLARS;
+}
+
+impl pallet_pq_seal::Config for Runtime {
+	type MaxAuthorities = MaxAuthorities;
+	type AdminOrigin = frame_system::EnsureRoot<AccountId>;
 }
 
 impl pallet_indices::Config for Runtime {
@@ -679,6 +696,7 @@ impl_opaque_keys! {
 		pub authority_discovery: AuthorityDiscovery,
 		pub mixnet: Mixnet,
 		pub beefy: Beefy,
+		pub pq_seal: PqSeal,
 	}
 }
 
@@ -1734,6 +1752,12 @@ impl pallet_grandpa::Config for Runtime {
 	type MaxNominators = MaxNominators;
 	type MaxSetIdSessionEntries = MaxSetIdSessionEntries;
 	type KeyOwnerProof = sp_session::MembershipProof;
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+	type EquivocationReportSystem = pallet_pq_seal::equivocation::RejectInPqMode<
+		Self,
+		pallet_grandpa::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>,
+	>;
+	#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
 	type EquivocationReportSystem =
 		pallet_grandpa::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
 }
@@ -2896,6 +2920,9 @@ mod runtime {
 
 	#[runtime::pallet_index(92)]
 	pub type AssetsPrecompilesPermit = pallet_assets_precompiles::permit::pallet::Pallet<Runtime>;
+
+	#[runtime::pallet_index(93)]
+	pub type PqSeal = pallet_pq_seal::Pallet<Runtime>;
 }
 
 /// The address format for describing accounts.
@@ -3007,8 +3034,10 @@ impl pallet_beefy::Config for Runtime {
 	type AncestryHelper = MmrLeaf;
 	type WeightInfo = ();
 	type KeyOwnerProof = sp_session::MembershipProof;
-	type EquivocationReportSystem =
-		pallet_beefy::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
+	type EquivocationReportSystem = pallet_pq_seal::equivocation::RejectInPqMode<
+		Self,
+		pallet_beefy::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>,
+	>;
 }
 
 parameter_types! {
@@ -3134,6 +3163,9 @@ impl
 
 #[cfg(feature = "runtime-benchmarks")]
 mod benches {
+	// The two benchmark lists below differ only in `pallet_grandpa`: gated off under hybrid
+	// GRANDPA because its benchmarking module is not compiled there. Keep them in sync.
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
 	polkadot_sdk::frame_benchmarking::define_benchmarks!(
 		[frame_benchmarking, BaselineBench::<Runtime>]
 		[frame_benchmarking_pallet_pov, Pov]
@@ -3164,6 +3196,84 @@ mod benches {
 		[pallet_nis, Nis]
 		[pallet_parameters, Parameters]
 		[pallet_grandpa, Grandpa]
+		[pallet_identity, Identity]
+		[pallet_im_online, ImOnline]
+		[pallet_indices, Indices]
+		[pallet_lottery, Lottery]
+		[pallet_membership, TechnicalMembership]
+		[pallet_message_queue, MessageQueue]
+		[pallet_migrations, MultiBlockMigrations]
+		[pallet_mmr, Mmr]
+		[pallet_multi_asset_bounties, MultiAssetBounties]
+		[pallet_assets_precompiles, AssetsPrecompiles]
+		[pallet_multisig, Multisig]
+		[pallet_nomination_pools, NominationPoolsBench::<Runtime>]
+		[pallet_offences, OffencesBench::<Runtime>]
+		[pallet_oracle, Oracle]
+		[pallet_preimage, Preimage]
+		[pallet_proxy, Proxy]
+		[pallet_ranked_collective, RankedCollective]
+		[pallet_referenda, Referenda]
+		[pallet_recovery, Recovery]
+		[pallet_remark, Remark]
+		[pallet_salary, Salary]
+		[pallet_scheduler, Scheduler]
+		[pallet_glutton, Glutton]
+		[pallet_session, SessionBench::<Runtime>]
+		[pallet_society, Society]
+		[pallet_staking, Staking]
+		[pallet_state_trie_migration, StateTrieMigration]
+		[pallet_sudo, Sudo]
+		[frame_system, SystemBench::<Runtime>]
+		[frame_system_extensions, SystemExtensionsBench::<Runtime>]
+		[pallet_timestamp, Timestamp]
+		[pallet_tips, Tips]
+		[pallet_transaction_storage, TransactionStorage]
+		[pallet_treasury, Treasury]
+		[pallet_asset_rate, AssetRate]
+		[pallet_uniques, Uniques]
+		[pallet_nfts, Nfts]
+		[pallet_nft_fractionalization, NftFractionalization]
+		[pallet_utility, Utility]
+		[pallet_vesting, Vesting]
+		[pallet_whitelist, Whitelist]
+		[pallet_tx_pause, TxPause]
+		[pallet_safe_mode, SafeMode]
+		[pallet_example_mbm, PalletExampleMbms]
+		[pallet_asset_conversion_ops, AssetConversionMigration]
+		[pallet_verify_signature, VerifySignature]
+		[pallet_meta_tx, MetaTx]
+	);
+	#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
+	polkadot_sdk::frame_benchmarking::define_benchmarks!(
+		[frame_benchmarking, BaselineBench::<Runtime>]
+		[frame_benchmarking_pallet_pov, Pov]
+		[pallet_alliance, Alliance]
+		[pallet_assets, Assets]
+		[pallet_babe, Babe]
+		[pallet_bags_list, VoterList]
+		[pallet_balances, Balances]
+		[pallet_beefy_mmr, MmrLeaf]
+		[pallet_bounties, Bounties]
+		[pallet_broker, Broker]
+		[pallet_child_bounties, ChildBounties]
+		[pallet_collective, Council]
+		[pallet_conviction_voting, ConvictionVoting]
+		[pallet_contracts, Contracts]
+		[pallet_revive, Revive]
+		[pallet_core_fellowship, CoreFellowship]
+		[pallet_example_tasks, TasksExample]
+		[pallet_democracy, Democracy]
+		[pallet_asset_conversion, AssetConversion]
+		[pallet_asset_rewards, AssetRewards]
+		[pallet_asset_conversion_tx_payment, AssetConversionTxPayment]
+		[pallet_transaction_payment, TransactionPayment]
+		[pallet_election_provider_multi_phase, ElectionProviderMultiPhase]
+		[pallet_election_provider_support_benchmarking, EPSBench::<Runtime>]
+		[pallet_elections_phragmen, Elections]
+		[pallet_fast_unstake, FastUnstake]
+		[pallet_nis, Nis]
+		[pallet_parameters, Parameters]
 		[pallet_identity, Identity]
 		[pallet_im_online, ImOnline]
 		[pallet_indices, Indices]
@@ -3380,6 +3490,21 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 		}
 	}
 
+	impl sp_consensus_pq_seal::PqSealApi<Block> for Runtime {
+		fn seal_key(slot: u64, authority_index: u32) -> Option<sp_consensus_pq_seal::AuthorityId> {
+			// A block whose slot ends the current epoch rotates the session in its own
+			// `on_initialize`, so it is authored by the next set.
+			let next = u64::from(pallet_babe::GenesisSlot::<Runtime>::get()) != 0
+				&& slot >= u64::from(Babe::current_epoch_start())
+					.saturating_add(EpochDuration::get());
+			PqSeal::seal_key(authority_index, next)
+		}
+
+		fn seal_required() -> bool {
+			pallet_pq_seal::SealRequired::<Runtime>::get()
+		}
+	}
+
 	impl sp_consensus_babe::BabeApi<Block> for Runtime {
 		fn configuration() -> sp_consensus_babe::BabeConfiguration {
 			let epoch_config = Babe::epoch_config().unwrap_or(BABE_GENESIS_EPOCH_CONFIG);
@@ -3411,9 +3536,16 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 		) -> Option<sp_consensus_babe::OpaqueKeyOwnershipProof> {
 			use codec::Encode;
 
-			Historical::prove((sp_consensus_babe::KEY_TYPE, authority_id))
-				.map(|p| p.encode())
-				.map(sp_consensus_babe::OpaqueKeyOwnershipProof::new)
+			let validator = Session::validators().into_iter().find(|v| {
+				Session::load_keys(v).map_or(false, |keys| keys.babe == authority_id)
+			})?;
+			let pq_key = Session::load_keys(&validator)?.pq_seal;
+			let proof =
+				pallet_pq_seal::equivocation::PqKeyOwnerProofSystem::<Historical>::prove_with_pq(
+					authority_id,
+					pq_key,
+				)?;
+			Some(sp_consensus_babe::OpaqueKeyOwnershipProof::new(proof.encode()))
 		}
 
 		fn submit_report_equivocation_unsigned_extrinsic(

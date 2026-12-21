@@ -84,7 +84,7 @@ pub mod weights;
 
 extern crate alloc;
 
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_support::{
 	pallet_prelude::*,
@@ -146,6 +146,46 @@ pub mod ed25519 {
 
 	/// An i'm online identifier using ed25519 as its crypto.
 	pub type AuthorityId = app_ed25519::Public;
+}
+
+/// ML-DSA-65 (FIPS 204) i'm online keys.
+#[cfg(feature = "ml-dsa-65")]
+pub mod ml_dsa65 {
+	mod app_ml_dsa65 {
+		use sp_application_crypto::{app_crypto, key_types::IM_ONLINE, ml_dsa65};
+		app_crypto!(ml_dsa65, IM_ONLINE);
+	}
+
+	sp_application_crypto::with_pair! {
+		/// An i'm online keypair using ML-DSA-65 as its crypto.
+		pub type AuthorityPair = app_ml_dsa65::Pair;
+	}
+
+	/// An i'm online signature using ML-DSA-65 as its crypto.
+	pub type AuthoritySignature = app_ml_dsa65::Signature;
+
+	/// An i'm online identifier using ML-DSA-65 as its crypto.
+	pub type AuthorityId = app_ml_dsa65::Public;
+}
+
+/// FN-DSA-512 (draft FIPS 206) i'm online keys.
+#[cfg(feature = "fn-dsa-512")]
+pub mod fn_dsa512 {
+	mod app_fn_dsa512 {
+		use sp_application_crypto::{app_crypto, fn_dsa512, key_types::IM_ONLINE};
+		app_crypto!(fn_dsa512, IM_ONLINE);
+	}
+
+	sp_application_crypto::with_pair! {
+		/// An i'm online keypair using FN-DSA-512 as its crypto.
+		pub type AuthorityPair = app_fn_dsa512::Pair;
+	}
+
+	/// An i'm online signature using FN-DSA-512 as its crypto.
+	pub type AuthoritySignature = app_fn_dsa512::Signature;
+
+	/// An i'm online identifier using FN-DSA-512 as its crypto.
+	pub type AuthorityId = app_fn_dsa512::Public;
 }
 
 const DB_PREFIX: &[u8] = b"parity/im-online-heartbeat/";
@@ -395,7 +435,7 @@ pub mod pallet {
 			heartbeat: Heartbeat<BlockNumberFor<T>>,
 			// since signature verification is done in `validate_unsigned`
 			// we can skip doing it here again.
-			_signature: <T::AuthorityId as RuntimeAppPublic>::Signature,
+			_signature: Box<<T::AuthorityId as RuntimeAppPublic>::Signature>,
 		) -> DispatchResult {
 			ensure_none(origin)?;
 
@@ -623,7 +663,7 @@ impl<T: Config> Pallet<T> {
 
 			let signature = key.sign(&heartbeat.encode()).ok_or(OffchainErr::FailedSigning)?;
 
-			Ok(Call::heartbeat { heartbeat, signature })
+			Ok(Call::heartbeat { heartbeat, signature: Box::new(signature) })
 		};
 
 		if Self::is_online(authority_index) {

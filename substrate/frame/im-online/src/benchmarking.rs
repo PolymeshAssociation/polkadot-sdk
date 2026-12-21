@@ -69,7 +69,7 @@ mod benchmarks {
 		let (input_heartbeat, signature) = create_heartbeat::<T>(k)?;
 
 		#[extrinsic_call]
-		_(RawOrigin::None, input_heartbeat, signature);
+		_(RawOrigin::None, input_heartbeat, Box::new(signature));
 
 		Ok(())
 	}
@@ -79,7 +79,7 @@ mod benchmarks {
 		k: Linear<1, { <T as Config>::MaxKeys::get() }>,
 	) -> Result<(), BenchmarkError> {
 		let (input_heartbeat, signature) = create_heartbeat::<T>(k)?;
-		let call = Call::heartbeat { heartbeat: input_heartbeat, signature };
+		let call = Call::heartbeat { heartbeat: input_heartbeat, signature: Box::new(signature) };
 
 		#[block]
 		{
@@ -95,7 +95,7 @@ mod benchmarks {
 		k: Linear<1, { <T as Config>::MaxKeys::get() }>,
 	) -> Result<(), BenchmarkError> {
 		let (input_heartbeat, signature) = create_heartbeat::<T>(k)?;
-		let call = Call::heartbeat { heartbeat: input_heartbeat, signature };
+		let call = Call::heartbeat { heartbeat: input_heartbeat, signature: Box::new(signature) };
 		let call_enc = call.encode();
 
 		#[block]

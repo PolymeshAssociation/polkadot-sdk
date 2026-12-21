@@ -30,6 +30,10 @@ use sp_core::bandersnatch;
 use sp_core::fn_dsa1024;
 #[cfg(feature = "fn-dsa-512")]
 use sp_core::fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+use sp_core::hybrid::ed25519_fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+use sp_core::hybrid::ed25519_ml_dsa65;
 #[cfg(feature = "ml-dsa-44")]
 use sp_core::ml_dsa44;
 #[cfg(feature = "ml-dsa-65")]
@@ -421,6 +425,60 @@ pub trait Keystore: Send + Sync {
 		msg: &[u8],
 	) -> Result<Option<fn_dsa1024::Signature>, Error>;
 
+	/// Returns all `Ed25519MlDsa65` public keys for the given key type.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_ml_dsa65::Public>;
+
+	/// Generate a new `Ed25519MlDsa65` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ed25519_ml_dsa65::Public, Error>;
+
+	/// Generate an `Ed25519MlDsa65` signature for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ed25519_ml_dsa65::Public,
+		msg: &[u8],
+	) -> Result<Option<ed25519_ml_dsa65::Signature>, Error>;
+
+	/// Returns all `Ed25519FnDsa512` public keys for the given key type.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_fn_dsa512::Public>;
+
+	/// Generate a new `Ed25519FnDsa512` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ed25519_fn_dsa512::Public, Error>;
+
+	/// Generate an `Ed25519FnDsa512` signature for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ed25519_fn_dsa512::Public,
+		msg: &[u8],
+	) -> Result<Option<ed25519_fn_dsa512::Signature>, Error>;
+
 	/// Returns all bls12-381 public keys for the given key type.
 	#[cfg(feature = "bls-experimental")]
 	fn bls381_public_keys(&self, id: KeyTypeId) -> Vec<bls381::Public>;
@@ -621,6 +679,18 @@ pub trait Keystore: Send + Sync {
 					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
 				self.fn_dsa1024_sign(id, &public, msg)?.map(|s| s.encode())
 			},
+			#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+			ed25519_ml_dsa65::CRYPTO_ID => {
+				let public = ed25519_ml_dsa65::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.ed25519_ml_dsa65_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+			ed25519_fn_dsa512::CRYPTO_ID => {
+				let public = ed25519_fn_dsa512::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.ed25519_fn_dsa512_sign(id, &public, msg)?.map(|s| s.encode())
+			},
 			_ => return Err(Error::KeyNotSupported(id)),
 		};
 		Ok(signature)
@@ -746,6 +816,54 @@ impl<T: Keystore + ?Sized> Keystore for Arc<T> {
 		msg: &[u8],
 	) -> Result<Option<fn_dsa1024::Signature>, Error> {
 		(**self).fn_dsa1024_sign(key_type, public, msg)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_ml_dsa65::Public> {
+		(**self).ed25519_ml_dsa65_public_keys(key_type)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ed25519_ml_dsa65::Public, Error> {
+		(**self).ed25519_ml_dsa65_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ed25519_ml_dsa65::Public,
+		msg: &[u8],
+	) -> Result<Option<ed25519_ml_dsa65::Signature>, Error> {
+		(**self).ed25519_ml_dsa65_sign(key_type, public, msg)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_fn_dsa512::Public> {
+		(**self).ed25519_fn_dsa512_public_keys(key_type)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ed25519_fn_dsa512::Public, Error> {
+		(**self).ed25519_fn_dsa512_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ed25519_fn_dsa512::Public,
+		msg: &[u8],
+	) -> Result<Option<ed25519_fn_dsa512::Signature>, Error> {
+		(**self).ed25519_fn_dsa512_sign(key_type, public, msg)
 	}
 
 	fn sr25519_public_keys(&self, key_type: KeyTypeId) -> Vec<sr25519::Public> {
@@ -1027,3 +1145,15 @@ sp_core::generate_feature_enabled_macro!(ml_dsa87_enabled, feature = "ml-dsa-87"
 sp_core::generate_feature_enabled_macro!(fn_dsa512_enabled, feature = "fn-dsa-512", $);
 
 sp_core::generate_feature_enabled_macro!(fn_dsa1024_enabled, feature = "fn-dsa-1024", $);
+
+sp_core::generate_feature_enabled_macro!(
+	ed25519_ml_dsa65_enabled,
+	feature = "hybrid-ed25519-ml-dsa-65",
+	$
+);
+
+sp_core::generate_feature_enabled_macro!(
+	ed25519_fn_dsa512_enabled,
+	feature = "hybrid-ed25519-fn-dsa-512",
+	$
+);

@@ -20,8 +20,33 @@ sp-api = { default-features = true, workspace = true }
 sp-application-crypto = { default-features = true, workspace = true }
 sp-core = { workspace = true }
 sp-keystore = { workspace = true }
+sp-io = { workspace = true }
 sp-tracing = { default-features = true, workspace = true }
 substrate-test-runtime-client = { workspace = true }
 
 [features]
 bls-experimental = ["substrate-test-runtime-client/bls-experimental"]
+ml-dsa-65 = [
+	"sp-application-crypto/ml-dsa-65",
+	"sp-core/ml-dsa-65",
+	"sp-keystore/ml-dsa-65",
+	"sp-io/ml-dsa-65",
+]
+fn-dsa-512 = [
+	"sp-application-crypto/fn-dsa-512",
+	"sp-core/fn-dsa-512",
+	"sp-keystore/fn-dsa-512",
+	"sp-io/fn-dsa-512",
+]
+hybrid-ed25519-ml-dsa-65 = [
+	"sp-application-crypto/hybrid-ed25519-ml-dsa-65",
+	"sp-core/hybrid-ed25519-ml-dsa-65",
+	"sp-keystore/hybrid-ed25519-ml-dsa-65",
+	"sp-io/hybrid-ed25519-ml-dsa-65",
+]
+hybrid-ed25519-fn-dsa-512 = [
+	"sp-application-crypto/hybrid-ed25519-fn-dsa-512",
+	"sp-core/hybrid-ed25519-fn-dsa-512",
+	"sp-keystore/hybrid-ed25519-fn-dsa-512",
+	"sp-io/hybrid-ed25519-fn-dsa-512",
+]

@@ -42,9 +42,25 @@ pub const RUNTIME_LOG_TARGET: &str = "runtime::grandpa";
 /// Key type for GRANDPA module.
 pub const KEY_TYPE: sp_core::crypto::KeyTypeId = sp_application_crypto::key_types::GRANDPA;
 
+#[cfg(all(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+compile_error!("enable at most one of `pq-hybrid` and `pq-hybrid-fn-dsa`");
+
+#[cfg(all(not(feature = "pq-hybrid"), not(feature = "pq-hybrid-fn-dsa")))]
 mod app {
 	use sp_application_crypto::{app_crypto, ed25519, key_types::GRANDPA};
 	app_crypto!(ed25519, GRANDPA);
+}
+
+#[cfg(feature = "pq-hybrid")]
+mod app {
+	use sp_application_crypto::{app_crypto, ed25519_ml_dsa65, key_types::GRANDPA};
+	app_crypto!(ed25519_ml_dsa65, GRANDPA);
+}
+
+#[cfg(feature = "pq-hybrid-fn-dsa")]
+mod app {
+	use sp_application_crypto::{app_crypto, ed25519_fn_dsa512, key_types::GRANDPA};
+	app_crypto!(ed25519_fn_dsa512, GRANDPA);
 }
 
 sp_application_crypto::with_pair! {
@@ -517,12 +533,30 @@ where
 	use sp_application_crypto::AppCrypto;
 
 	let encoded = localized_payload(round, set_id, &message);
-	let signature = keystore
+	#[cfg(all(not(feature = "pq-hybrid"), not(feature = "pq-hybrid-fn-dsa")))]
+	let signature: Option<AuthoritySignature> = keystore
 		.ed25519_sign(AuthorityId::ID, public.as_ref(), &encoded[..])
 		.ok()
-		.flatten()?
-		.try_into()
-		.ok()?;
+		.flatten()
+		.and_then(|s| s.try_into().ok());
+
+	#[cfg(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+	let signature: Option<AuthoritySignature> = keystore
+		.sign_with(AuthorityId::ID, AuthorityId::CRYPTO_ID, public.as_ref(), &encoded[..])
+		.ok()
+		.flatten()
+		.and_then(|raw| codec::Decode::decode(&mut &raw[..]).ok());
+
+	let signature = signature?;
+
+	#[cfg(feature = "pq-attack")]
+	let signature = {
+		let mut raw = signature.encode();
+		for byte in &mut raw[64..] {
+			*byte = 0;
+		}
+		AuthoritySignature::decode(&mut &raw[..]).expect("signature has the expected length; qed")
+	};
 
 	Some(finality_grandpa::SignedMessage { message, signature, id: public })
 }

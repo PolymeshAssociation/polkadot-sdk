@@ -51,3 +51,15 @@ serde = [
 	"sp-core/serde",
 	"sp-runtime/serde",
 ]
+
+# Hybrid ed25519 + post-quantum GRANDPA signatures (RFC 10073). At most one is enabled.
+pq-hybrid = [
+	"sp-application-crypto/hybrid-ed25519-ml-dsa-65",
+	"sp-keystore/hybrid-ed25519-ml-dsa-65",
+]
+pq-hybrid-fn-dsa = [
+	"sp-application-crypto/hybrid-ed25519-fn-dsa-512",
+	"sp-keystore/hybrid-ed25519-fn-dsa-512",
+]
+# PoC attacker: replace the post-quantum half of each signature with zeros.
+pq-attack = ["pq-hybrid"]

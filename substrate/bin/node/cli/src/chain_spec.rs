@@ -23,9 +23,8 @@ use polkadot_sdk::*;
 use crate::chain_spec::sc_service::Properties;
 use kitchensink_runtime::{
 	genesis_config_presets::{Staker, ENDOWMENT, STASH},
-	wasm_binary_unwrap, Block, MaxNominations, StakerStatus,
+	wasm_binary_unwrap, Block, ImOnlineId, MaxNominations, StakerStatus,
 };
-use pallet_im_online::sr25519::AuthorityId as ImOnlineId;
 use pallet_revive::is_eth_derived;
 use sc_chain_spec::ChainSpecExtension;
 use sc_service::ChainType;
@@ -35,7 +34,8 @@ use sp_authority_discovery::AuthorityId as AuthorityDiscoveryId;
 use sp_consensus_babe::AuthorityId as BabeId;
 use sp_consensus_beefy::ecdsa_crypto::AuthorityId as BeefyId;
 use sp_consensus_grandpa::AuthorityId as GrandpaId;
-use sp_core::crypto::UncheckedInto;
+use sp_consensus_pq_seal::AuthorityId as PqSealId;
+use sp_core::crypto::{get_public_from_string_or_panic, UncheckedInto};
 use sp_mixnet::types::AuthorityId as MixnetId;
 
 pub use kitchensink_runtime::RuntimeGenesisConfig;
@@ -75,6 +75,7 @@ fn configure_accounts_for_staging_testnet() -> (
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
 	)>,
 	AccountId,
 	Vec<AccountId>,
@@ -101,21 +102,20 @@ fn configure_accounts_for_staging_testnet() -> (
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
 	)> = vec![
 		(
 			// 5Fbsd6WXDGiLTxunqeK5BATNiocfCqu9bS1yArVjCgeBLkVy
 			array_bytes::hex_n_into_unchecked("9c7a2ee14e565db0c69f78c7b4cd839fbf52b607d867e9e9c5a79042898a0d12"),
 			// 5EnCiV7wSHeNhjW3FSUwiJNkcc2SBkPLn5Nj93FmbLtBjQUq
 			array_bytes::hex_n_into_unchecked("781ead1e2fa9ccb74b44c19d29cb2a7a4b5be3972927ae98cd3877523976a276"),
-			// 5Fb9ayurnxnaXj56CjmyQLBiadfRCqUbL2VWNbbe1nZU6wiC
-			array_bytes::hex2array_unchecked("9becad03e6dcac03cee07edebca5475314861492cdfc96a2144a67bbe9699332")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<GrandpaId>("Staging//1-gran"),
+
 			// 5EZaeQ8djPcq9pheJUhgerXQZt9YaHnMJpiHMRhwQeinqUW8
 			array_bytes::hex2array_unchecked("6e7e4eb42cbd2e0ab4cae8708ce5509580b8c04d11f6758dbf686d50fe9f9106")
 				.unchecked_into(),
-			// 5EZaeQ8djPcq9pheJUhgerXQZt9YaHnMJpiHMRhwQeinqUW8
-			array_bytes::hex2array_unchecked("6e7e4eb42cbd2e0ab4cae8708ce5509580b8c04d11f6758dbf686d50fe9f9106")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<ImOnlineId>("Staging//1-imon"),
+
 			// 5EZaeQ8djPcq9pheJUhgerXQZt9YaHnMJpiHMRhwQeinqUW8
 			array_bytes::hex2array_unchecked("6e7e4eb42cbd2e0ab4cae8708ce5509580b8c04d11f6758dbf686d50fe9f9106")
 				.unchecked_into(),
@@ -125,21 +125,20 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5DMLFcDdLLQbw696YfHaWBpQR99HwR456ycSCfr6L7KXGYK8
 			array_bytes::hex2array_unchecked("035560fafa241739869360aa4b32bc98953172ceb41a19c6cc1a27962fb3d1ecec")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//1"),
 		),
 		(
 			// 5ERawXCzCWkjVq3xz1W5KGNtVx2VdefvZ62Bw1FEuZW4Vny2
 			array_bytes::hex_n_into_unchecked("68655684472b743e456907b398d3a44c113f189e56d1bbfd55e889e295dfde78"),
 			// 5Gc4vr42hH1uDZc93Nayk5G7i687bAQdHHc9unLuyeawHipF
 			array_bytes::hex_n_into_unchecked("c8dc79e36b29395413399edaec3e20fcca7205fb19776ed8ddb25d6f427ec40e"),
-			// 5EockCXN6YkiNCDjpqqnbcqd4ad35nU4RmA1ikM4YeRN4WcE
-			array_bytes::hex2array_unchecked("7932cff431e748892fa48e10c63c17d30f80ca42e4de3921e641249cd7fa3c2f")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<GrandpaId>("Staging//2-gran"),
+
 			// 5DhLtiaQd1L1LU9jaNeeu9HJkP6eyg3BwXA7iNMzKm7qqruQ
 			array_bytes::hex2array_unchecked("482dbd7297a39fa145c570552249c2ca9dd47e281f0c500c971b59c9dcdcd82e")
 				.unchecked_into(),
-			// 5DhLtiaQd1L1LU9jaNeeu9HJkP6eyg3BwXA7iNMzKm7qqruQ
-			array_bytes::hex2array_unchecked("482dbd7297a39fa145c570552249c2ca9dd47e281f0c500c971b59c9dcdcd82e")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<ImOnlineId>("Staging//2-imon"),
+
 			// 5DhLtiaQd1L1LU9jaNeeu9HJkP6eyg3BwXA7iNMzKm7qqruQ
 			array_bytes::hex2array_unchecked("482dbd7297a39fa145c570552249c2ca9dd47e281f0c500c971b59c9dcdcd82e")
 				.unchecked_into(),
@@ -149,21 +148,20 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5FYk11kNtB4178wLKJ2RNoUzzcjgRUciFe3SJDVZXhqX4dzG
 			array_bytes::hex2array_unchecked("02da1ab255ed888ee3e19b73d335fc13160b3eb10456c2d17c6a8ea7de403d2445")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//2"),
 		),
 		(
 			// 5DyVtKWPidondEu8iHZgi6Ffv9yrJJ1NDNLom3X9cTDi98qp
 			array_bytes::hex_n_into_unchecked("547ff0ab649283a7ae01dbc2eb73932eba2fb09075e9485ff369082a2ff38d65"),
 			// 5FeD54vGVNpFX3PndHPXJ2MDakc462vBCD5mgtWRnWYCpZU9
 			array_bytes::hex_n_into_unchecked("9e42241d7cd91d001773b0b616d523dd80e13c6c2cab860b1234ef1b9ffc1526"),
-			// 5E1jLYfLdUQKrFrtqoKgFrRvxM3oQPMbf6DfcsrugZZ5Bn8d
-			array_bytes::hex2array_unchecked("5633b70b80a6c8bb16270f82cca6d56b27ed7b76c8fd5af2986a25a4788ce440")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<GrandpaId>("Staging//3-gran"),
+
 			// 5DhKqkHRkndJu8vq7pi2Q5S3DfftWJHGxbEUNH43b46qNspH
 			array_bytes::hex2array_unchecked("482a3389a6cf42d8ed83888cfd920fec738ea30f97e44699ada7323f08c3380a")
 				.unchecked_into(),
-			// 5DhKqkHRkndJu8vq7pi2Q5S3DfftWJHGxbEUNH43b46qNspH
-			array_bytes::hex2array_unchecked("482a3389a6cf42d8ed83888cfd920fec738ea30f97e44699ada7323f08c3380a")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<ImOnlineId>("Staging//3-imon"),
+
 			// 5DhKqkHRkndJu8vq7pi2Q5S3DfftWJHGxbEUNH43b46qNspH
 			array_bytes::hex2array_unchecked("482a3389a6cf42d8ed83888cfd920fec738ea30f97e44699ada7323f08c3380a")
 				.unchecked_into(),
@@ -173,21 +171,20 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5GQx4FToRBPqfani6o7owFJE1UstiviqbPP7HPWyvtXWWukn
 			array_bytes::hex2array_unchecked("036a818b3f59579c5fbbe4fede64f49dbf090ba883eb2a175d5ca90e5adb5f0b3e")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//3"),
 		),
 		(
 			// 5HYZnKWe5FVZQ33ZRJK1rG3WaLMztxWrrNDb1JRwaHHVWyP9
 			array_bytes::hex_n_into_unchecked("f26cdb14b5aec7b2789fd5ca80f979cef3761897ae1f37ffb3e154cbcc1c2663"),
 			// 5EPQdAQ39WQNLCRjWsCk5jErsCitHiY5ZmjfWzzbXDoAoYbn
 			array_bytes::hex_n_into_unchecked("66bc1e5d275da50b72b15de072a2468a5ad414919ca9054d2695767cf650012f"),
-			// 5DMa31Hd5u1dwoRKgC4uvqyrdK45RHv3CpwvpUC1EzuwDit4
-			array_bytes::hex2array_unchecked("3919132b851ef0fd2dae42a7e734fe547af5a6b809006100f48944d7fae8e8ef")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<GrandpaId>("Staging//4-gran"),
+
 			// 5C4vDQxA8LTck2xJEy4Yg1hM9qjDt4LvTQaMo4Y8ne43aU6x
 			array_bytes::hex2array_unchecked("00299981a2b92f878baaf5dbeba5c18d4e70f2a1fcd9c61b32ea18daf38f4378")
 				.unchecked_into(),
-			// 5C4vDQxA8LTck2xJEy4Yg1hM9qjDt4LvTQaMo4Y8ne43aU6x
-			array_bytes::hex2array_unchecked("00299981a2b92f878baaf5dbeba5c18d4e70f2a1fcd9c61b32ea18daf38f4378")
-				.unchecked_into(),
+			get_public_from_string_or_panic::<ImOnlineId>("Staging//4-imon"),
+
 			// 5C4vDQxA8LTck2xJEy4Yg1hM9qjDt4LvTQaMo4Y8ne43aU6x
 			array_bytes::hex2array_unchecked("00299981a2b92f878baaf5dbeba5c18d4e70f2a1fcd9c61b32ea18daf38f4378")
 				.unchecked_into(),
@@ -197,6 +194,7 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5FCu2pY928VVHPgnNVJssvxFJZECyNe1CyH3WTG79Wisx58B
 			array_bytes::hex2array_unchecked("020ce02b963548f9f8ade8765f7a4a06638c17819c78422a1cc35b647873583eef")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//4"),
 		),
 	];
 
@@ -245,6 +243,7 @@ fn configure_accounts(
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
 	)>,
 	initial_nominators: Vec<AccountId>,
 	endowed_accounts: Vec<AccountId>,
@@ -259,6 +258,7 @@ fn configure_accounts(
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
 	)>,
 	Vec<AccountId>,
 	Vec<Staker>,
@@ -308,6 +308,7 @@ pub fn testnet_genesis_patch(
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
 	)>,
 	initial_nominators: Vec<AccountId>,
 	root_key: AccountId,
@@ -340,6 +341,7 @@ pub fn testnet_genesis_patch(
 						x.5.clone(),
 						x.6.clone(),
 						x.7.clone(),
+						x.8.clone(),
 					)
 				)
 			})
@@ -377,6 +379,7 @@ fn session_keys_json(
 	authority_discovery: AuthorityDiscoveryId,
 	mixnet: MixnetId,
 	beefy: BeefyId,
+	pq_seal: PqSealId,
 ) -> serde_json::Value {
 	serde_json::json!({
 		"authority_discovery": authority_discovery,
@@ -384,7 +387,8 @@ fn session_keys_json(
 		"beefy": beefy,
 		"grandpa": grandpa,
 		"im_online": im_online,
-		"mixnet": mixnet
+		"mixnet": mixnet,
+		"pq_seal": pq_seal
 	})
 }
 

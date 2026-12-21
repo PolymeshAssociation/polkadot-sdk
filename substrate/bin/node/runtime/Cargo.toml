@@ -30,6 +30,12 @@ static_assertions = { workspace = true, default-features = true }
 
 # pallet-asset-conversion: turn on "num-traits" feature
 node-primitives = { workspace = true }
+pallet-pq-seal = { workspace = true, default-features = false }
+pallet-grandpa = { workspace = true, default-features = false }
+pallet-im-online = { workspace = true, default-features = false, features = ["ml-dsa-65"] }
+sp-consensus-grandpa = { workspace = true, default-features = false }
+sp-consensus-pq-seal = { workspace = true, default-features = false }
+sp-io = { workspace = true, default-features = false, features = ["ml-dsa-65", "fn-dsa-512"] }
 pallet-example-mbm = { workspace = true }
 pallet-example-tasks = { workspace = true }
 polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
@@ -45,6 +51,12 @@ std = [
 	"codec/std",
 	"log/std",
 	"node-primitives/std",
+	"pallet-pq-seal/std",
+	"pallet-grandpa/std",
+	"pallet-im-online/std",
+	"sp-consensus-grandpa/std",
+	"sp-consensus-pq-seal/std",
+	"sp-io/std",
 	"pallet-example-mbm/std",
 	"pallet-example-tasks/std",
 	"polkadot-sdk/std",
@@ -71,3 +83,13 @@ experimental = [
 	"pallet-example-tasks/experimental",
 ]
 metadata-hash = ["substrate-wasm-builder/metadata-hash"]
+# PQ PoC: shorter epochs, and FN-DSA-512 instead of ML-DSA-65 for the seal key.
+fast-epochs = []
+pq-hybrid = ["sp-consensus-grandpa/pq-hybrid", "pallet-grandpa/pq-hybrid"]
+pq-fn-dsa = [
+	"pallet-pq-seal/fn-dsa",
+	"pallet-im-online/fn-dsa-512",
+	"sp-consensus-pq-seal/fn-dsa",
+	"sp-consensus-grandpa/pq-hybrid-fn-dsa",
+	"pallet-grandpa/pq-hybrid-fn-dsa",
+]

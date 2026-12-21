@@ -67,3 +67,6 @@ try-runtime = [
 	"pallet-session/try-runtime",
 	"sp-runtime/try-runtime",
 ]
+# Post-quantum i'm online keys, one feature per scheme (see `sp-application-crypto`).
+ml-dsa-65 = ["sp-application-crypto/ml-dsa-65"]
+fn-dsa-512 = ["sp-application-crypto/fn-dsa-512"]

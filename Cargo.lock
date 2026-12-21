@@ -9383,6 +9383,9 @@ dependencies = [
  "node-primitives",
  "pallet-example-mbm",
  "pallet-example-tasks",
+ "pallet-grandpa",
+ "pallet-im-online",
+ "pallet-pq-seal",
  "parity-scale-codec",
  "polkadot-sdk",
  "primitive-types 0.13.1",
@@ -9390,7 +9393,10 @@ dependencies = [
  "rand_pcg",
  "scale-info",
  "serde_json",
+ "sp-consensus-grandpa",
+ "sp-consensus-pq-seal",
  "sp-debug-derive 15.0.0",
+ "sp-io 45.0.0",
  "static_assertions",
  "substrate-wasm-builder",
 ]
@@ -11324,6 +11330,7 @@ dependencies = [
  "node-primitives",
  "pallet-asset-conversion",
  "pallet-asset-conversion-tx-payment",
+ "pallet-im-online",
  "pallet-revive",
  "pallet-skip-feeless-payment",
  "parity-scale-codec",
@@ -11337,6 +11344,8 @@ dependencies = [
  "sp-block-builder",
  "sp-blockchain 44.0.0",
  "sp-consensus 0.47.0",
+ "sp-consensus-grandpa",
+ "sp-consensus-pq-seal",
  "sp-core 40.0.0",
  "sp-crypto-hashing 0.1.0",
  "sp-inherents 41.0.0",
@@ -13623,6 +13632,26 @@ dependencies = [
  "sp-io 45.0.0",
  "sp-runtime 46.0.0",
  "verifiable",
+]
+
+[[package]]
+name = "pallet-pq-seal"
+version = "0.1.0"
+dependencies = [
+ "frame-support",
+ "frame-system",
+ "pallet-session",
+ "parity-scale-codec",
+ "scale-info",
+ "sp-application-crypto 45.0.0",
+ "sp-consensus-babe",
+ "sp-consensus-pq-seal",
+ "sp-core 40.0.0",
+ "sp-io 45.0.0",
+ "sp-runtime 46.0.0",
+ "sp-session",
+ "sp-staking",
+ "sp-std 14.0.0",
 ]
 
 [[package]]
@@ -20865,6 +20894,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "sc-consensus-pq-seal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "log",
+ "sc-client-api 45.0.0",
+ "sc-consensus",
+ "sp-api 41.0.0",
+ "sp-application-crypto 45.0.0",
+ "sp-blockchain 44.0.0",
+ "sp-consensus 0.47.0",
+ "sp-consensus-babe",
+ "sp-consensus-pq-seal",
+ "sp-core 40.0.0",
+ "sp-io 45.0.0",
+ "sp-keystore 0.46.0",
+ "sp-runtime 46.0.0",
+]
+
+[[package]]
 name = "sc-consensus-slots"
 version = "0.55.0"
 dependencies = [
@@ -23845,6 +23895,7 @@ dependencies = [
  "sp-api 41.0.0",
  "sp-application-crypto 45.0.0",
  "sp-core 40.0.0",
+ "sp-io 45.0.0",
  "sp-keystore 0.46.0",
  "sp-tracing 19.0.0",
  "substrate-test-runtime-client",
@@ -24059,6 +24110,19 @@ dependencies = [
  "sp-api 41.0.0",
  "sp-core 40.0.0",
  "sp-runtime 46.0.0",
+]
+
+[[package]]
+name = "sp-consensus-pq-seal"
+version = "0.1.0"
+dependencies = [
+ "parity-scale-codec",
+ "scale-info",
+ "sp-api 41.0.0",
+ "sp-application-crypto 45.0.0",
+ "sp-core 40.0.0",
+ "sp-runtime 46.0.0",
+ "sp-std 14.0.0",
 ]
 
 [[package]]
@@ -25480,11 +25544,15 @@ dependencies = [
  "pretty_assertions",
  "rand 0.8.5",
  "regex",
+ "sc-consensus-pq-seal",
  "sc-service-test",
  "scale-info",
  "serde",
  "serde_json",
  "soketto",
+ "sp-consensus-grandpa",
+ "sp-consensus-pq-seal",
+ "sp-io 45.0.0",
  "sp-keyring",
  "staging-node-inspect",
  "substrate-cli-test-utils",

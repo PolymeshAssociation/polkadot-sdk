@@ -269,6 +269,7 @@ members = [
 	"substrate/client/consensus/grandpa",
 	"substrate/client/consensus/grandpa/rpc",
 	"substrate/client/consensus/manual-seal",
+	"substrate/client/consensus/pq-seal",
 	"substrate/client/consensus/pow",
 	"substrate/client/consensus/slots",
 	"substrate/client/db",
@@ -408,6 +409,7 @@ members = [
 	"substrate/frame/offences",
 	"substrate/frame/offences/benchmarking",
 	"substrate/frame/origin-restriction",
+	"substrate/frame/pq-seal",
 	"substrate/frame/paged-list",
 	"substrate/frame/paged-list/fuzzer",
 	"substrate/frame/parameters",
@@ -496,6 +498,7 @@ members = [
 	"substrate/primitives/consensus/common",
 	"substrate/primitives/consensus/grandpa",
 	"substrate/primitives/consensus/pow",
+	"substrate/primitives/consensus/pq-seal",
 	"substrate/primitives/consensus/sassafras",
 	"substrate/primitives/consensus/slots",
 	"substrate/primitives/core",
@@ -1023,6 +1026,7 @@ pallet-nomination-pools-benchmarking = { path = "substrate/frame/nomination-pool
 pallet-nomination-pools-runtime-api = { path = "substrate/frame/nomination-pools/runtime-api", default-features = false }
 pallet-offences = { path = "substrate/frame/offences", default-features = false }
 pallet-offences-benchmarking = { path = "substrate/frame/offences/benchmarking", default-features = false }
+pallet-pq-seal = { path = "substrate/frame/pq-seal", default-features = false }
 pallet-paged-list = { path = "substrate/frame/paged-list", default-features = false }
 pallet-parachain-template = { path = "templates/parachain/pallets/template", default-features = false }
 pallet-parameters = { path = "substrate/frame/parameters", default-features = false }
@@ -1222,6 +1226,7 @@ sc-consensus-epochs = { path = "substrate/client/consensus/epochs", default-feat
 sc-consensus-grandpa = { path = "substrate/client/consensus/grandpa", default-features = false }
 sc-consensus-grandpa-rpc = { path = "substrate/client/consensus/grandpa/rpc", default-features = false }
 sc-consensus-manual-seal = { path = "substrate/client/consensus/manual-seal", default-features = false }
+sc-consensus-pq-seal = { path = "substrate/client/consensus/pq-seal", default-features = false }
 sc-consensus-pow = { path = "substrate/client/consensus/pow", default-features = false }
 sc-consensus-slots = { path = "substrate/client/consensus/slots", default-features = false }
 sc-executor = { path = "substrate/client/executor", default-features = false }
@@ -1323,6 +1328,7 @@ sp-consensus-babe = { path = "substrate/primitives/consensus/babe", default-feat
 sp-consensus-beefy = { path = "substrate/primitives/consensus/beefy", default-features = false }
 sp-consensus-grandpa = { path = "substrate/primitives/consensus/grandpa", default-features = false }
 sp-consensus-pow = { path = "substrate/primitives/consensus/pow", default-features = false }
+sp-consensus-pq-seal = { path = "substrate/primitives/consensus/pq-seal", default-features = false }
 sp-consensus-sassafras = { path = "substrate/primitives/consensus/sassafras", default-features = false }
 sp-consensus-slots = { path = "substrate/primitives/consensus/slots", default-features = false }
 sp-core = { path = "substrate/primitives/core", default-features = false }

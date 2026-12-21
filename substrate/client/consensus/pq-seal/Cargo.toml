@@ -1,0 +1,37 @@
+[package]
+name = "sc-consensus-pq-seal"
+version = "0.1.0"
+authors.workspace = true
+description = "Post-quantum block seal for BABE authoring and import"
+edition.workspace = true
+license = "GPL-3.0-or-later WITH Classpath-exception-2.0"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+futures = { workspace = true }
+sc-client-api = { workspace = true }
+sp-blockchain = { workspace = true }
+log = { workspace = true }
+sc-consensus = { workspace = true }
+sp-api = { workspace = true, features = ["std"] }
+sp-application-crypto = { workspace = true, features = ["std"] }
+sp-consensus = { workspace = true }
+sp-consensus-babe = { workspace = true, features = ["std"] }
+sp-consensus-pq-seal = { workspace = true, features = ["std"] }
+sp-core = { workspace = true, features = ["std"] }
+sp-keystore = { workspace = true, features = ["std"] }
+sp-runtime = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+sp-keystore = { workspace = true, features = ["std", "ml-dsa-65", "fn-dsa-512"] }
+sp-io = { workspace = true }
+
+[features]
+fn-dsa = ["sp-consensus-pq-seal/fn-dsa"]
+# PoC attacker: propose blocks without the PQ seal.
+pq-attack = []

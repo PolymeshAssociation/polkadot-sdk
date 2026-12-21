@@ -33,6 +33,8 @@ ml-dsa-65 = ["sp-core/ml-dsa-65"]
 ml-dsa-87 = ["sp-core/ml-dsa-87"]
 fn-dsa-512 = ["sp-core/fn-dsa-512"]
 fn-dsa-1024 = ["sp-core/fn-dsa-1024"]
+hybrid-ed25519-ml-dsa-65 = ["sp-core/hybrid-ed25519-ml-dsa-65"]
+hybrid-ed25519-fn-dsa-512 = ["sp-core/hybrid-ed25519-fn-dsa-512"]
 
 # This feature adds BLS crypto primitives.
 # It should not be used in production since the implementation and interface may still

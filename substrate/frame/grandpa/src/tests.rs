@@ -311,6 +311,7 @@ fn time_slot_have_sane_ord() {
 
 /// Returns a list with 3 authorities with known keys:
 /// Alice, Bob and Charlie.
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 pub fn test_authorities() -> AuthorityList {
 	let authorities = vec![Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
 
@@ -318,6 +319,7 @@ pub fn test_authorities() -> AuthorityList {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_current_set_works() {
 	let authorities = test_authorities();
 
@@ -396,6 +398,7 @@ fn report_equivocation_current_set_works() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_old_set_works() {
 	let authorities = test_authorities();
 
@@ -475,6 +478,7 @@ fn report_equivocation_old_set_works() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_invalid_set_id() {
 	let authorities = test_authorities();
 
@@ -512,6 +516,7 @@ fn report_equivocation_invalid_set_id() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_invalid_session() {
 	let authorities = test_authorities();
 
@@ -553,6 +558,7 @@ fn report_equivocation_invalid_session() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_invalid_key_owner_proof() {
 	let authorities = test_authorities();
 
@@ -598,6 +604,7 @@ fn report_equivocation_invalid_key_owner_proof() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_invalid_equivocation_proof() {
 	let authorities = test_authorities();
 
@@ -661,6 +668,7 @@ fn report_equivocation_invalid_equivocation_proof() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_validate_unsigned_prevents_duplicates() {
 	use sp_runtime::transaction_validity::{
 		InvalidTransaction, TransactionPriority, TransactionSource, TransactionValidity,
@@ -837,6 +845,7 @@ fn always_schedules_a_change_on_new_session_when_stalled() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn report_equivocation_has_valid_weight() {
 	// the weight depends on the size of the validator set,
 	// but there's a lower bound of 100 validators.
@@ -856,6 +865,7 @@ fn report_equivocation_has_valid_weight() {
 }
 
 #[test]
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 fn valid_equivocation_reports_dont_pay_fees() {
 	let authorities = test_authorities();
 

@@ -80,6 +80,17 @@ type FullBeefyBlockImport<InnerBlockImport> = beefy::import::BeefyBlockImport<
 	InnerBlockImport,
 	beefy_primitives::ecdsa_crypto::AuthorityId,
 >;
+/// BABE block import wrapped by the PQ seal import.
+type FullBabeBlockImport = sc_consensus_pq_seal::PqSealBlockImport<
+	sc_consensus_babe::BabeBlockImport<
+		Block,
+		FullClient,
+		FullBeefyBlockImport<FullGrandpaBlockImport>,
+		BabeCreateInherentDataProviders<Block>,
+		FullSelectChain,
+	>,
+	FullClient,
+>;
 
 /// The transaction pool type definition.
 pub type TransactionPool = sc_transaction_pool::TransactionPoolHandle<Block, FullClient>;
@@ -191,13 +202,7 @@ pub fn new_partial(
 				sc_rpc::SubscriptionTaskExecutor,
 			) -> Result<jsonrpsee::RpcModule<()>, sc_service::Error>,
 			(
-				sc_consensus_babe::BabeBlockImport<
-					Block,
-					FullClient,
-					FullBeefyBlockImport<FullGrandpaBlockImport>,
-					BabeCreateInherentDataProviders<Block>,
-					FullSelectChain,
-				>,
+				FullBabeBlockImport,
 				grandpa::LinkHalf<Block, FullClient, FullSelectChain>,
 				sc_consensus_babe::BabeLink<Block>,
 				beefy::BeefyVoterLinks<Block, beefy_primitives::ecdsa_crypto::AuthorityId>,
@@ -285,6 +290,7 @@ pub fn new_partial(
 		select_chain.clone(),
 		OffchainTransactionPoolFactory::new(transaction_pool.clone()),
 	)?;
+	let block_import = sc_consensus_pq_seal::PqSealBlockImport::new(block_import, client.clone());
 
 	let (import_queue, babe_worker_handle) =
 		sc_consensus_babe::import_queue(sc_consensus_babe::ImportQueueParams {
@@ -415,16 +421,7 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 	mixnet_config: Option<sc_mixnet::Config>,
 	disable_hardware_benchmarks: bool,
 	statement_store_config: sc_statement_store::Config,
-	with_startup_data: impl FnOnce(
-		&sc_consensus_babe::BabeBlockImport<
-			Block,
-			FullClient,
-			FullBeefyBlockImport<FullGrandpaBlockImport>,
-			BabeCreateInherentDataProviders<Block>,
-			FullSelectChain,
-		>,
-		&sc_consensus_babe::BabeLink<Block>,
-	),
+	with_startup_data: impl FnOnce(&FullBabeBlockImport, &sc_consensus_babe::BabeLink<Block>),
 ) -> Result<NewFullBase, ServiceError> {
 	let is_offchain_indexing_enabled = config.offchain_worker.indexing_enabled;
 	let role = config.role;
@@ -612,6 +609,11 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 			transaction_pool.clone(),
 			prometheus_registry.as_ref(),
 			telemetry.as_ref().map(|x| x.handle()),
+		);
+		let proposer = sc_consensus_pq_seal::PqSealProposerFactory::new(
+			proposer,
+			client.clone(),
+			keystore_container.keystore(),
 		);
 
 		let client_clone = client.clone();
@@ -890,7 +892,7 @@ pub fn new_full(config: Configuration, cli: Cli) -> Result<TaskManager, ServiceE
 
 #[cfg(test)]
 mod tests {
-	use crate::service::{new_full_base, NewFullBase};
+	use crate::service::{new_full_base, FullBabeBlockImport, NewFullBase};
 	use codec::Encode;
 	use kitchensink_runtime::{
 		constants::{currency::CENTS, time::SLOT_DURATION},
@@ -957,7 +959,7 @@ mod tests {
 						None,
 						false,
 						Default::default(),
-						|block_import: &sc_consensus_babe::BabeBlockImport<Block, _, _, _, _>,
+						|block_import: &FullBabeBlockImport,
 						 babe_link: &sc_consensus_babe::BabeLink<Block>| {
 							setup_handles = Some((block_import.clone(), babe_link.clone()));
 						},

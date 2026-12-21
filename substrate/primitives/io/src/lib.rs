@@ -111,6 +111,10 @@ use sp_core::{
 use sp_core::fn_dsa1024;
 #[cfg(feature = "fn-dsa-512")]
 use sp_core::fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+use sp_core::hybrid::ed25519_fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+use sp_core::hybrid::ed25519_ml_dsa65;
 #[cfg(feature = "ml-dsa-44")]
 use sp_core::ml_dsa44;
 #[cfg(feature = "ml-dsa-65")]
@@ -985,6 +989,21 @@ pub trait Crypto {
 		ml_dsa65::verify(sig, msg, pub_key)
 	}
 
+	/// Verify a `ML-DSA-65` post-quantum signature made with the FIPS 204 context `ctx` (at most
+	/// 255 bytes).
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_verify_with_context(
+		sig: PassPointerAndRead<&ml_dsa65::Signature, 3309>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		ctx: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ml_dsa65::Public, 1952>,
+	) -> bool {
+		ml_dsa65::verify_with_context(sig, msg, ctx, pub_key)
+	}
+
 	/// Verify a `ML-DSA-87` post-quantum signature made with the empty context.
 	///
 	/// Returns `true` when the verification was successful. Malformed keys or signatures return
@@ -1009,6 +1028,21 @@ pub trait Crypto {
 		pub_key: PassPointerAndRead<&fn_dsa512::Public, 897>,
 	) -> bool {
 		fn_dsa512::verify(sig, msg, pub_key)
+	}
+
+	/// Verify a `FN-DSA-512` post-quantum signature made with the draft FIPS 206 context `ctx` (at
+	/// most 255 bytes).
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_verify_with_context(
+		sig: PassPointerAndRead<&fn_dsa512::Signature, 666>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		ctx: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&fn_dsa512::Public, 897>,
+	) -> bool {
+		fn_dsa512::verify_with_context(sig, msg, ctx, pub_key)
 	}
 
 	/// Verify a `FN-DSA-1024` post-quantum signature made with the empty context.
@@ -1212,6 +1246,102 @@ pub trait Crypto {
 		self.extension::<KeystoreExt>()
 			.expect("No `keystore` associated for the current context!")
 			.fn_dsa512_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Returns all `Ed25519MlDsa65` hybrid public keys for the given key id from the keystore.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<ed25519_ml_dsa65::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ed25519_ml_dsa65_public_keys(id)
+	}
+
+	/// Generate an `Ed25519MlDsa65` hybrid key for the given key type using an optional `seed` and
+	/// store it in the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<ed25519_ml_dsa65::Public, 1984> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ed25519_ml_dsa65_generate_new(id, seed)
+			.expect("`ed25519_ml_dsa65_generate` failed")
+	}
+
+	/// Sign the given `msg` with the `Ed25519MlDsa65` hybrid key that corresponds to the given
+	/// public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&ed25519_ml_dsa65::Public, 1984>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<ed25519_ml_dsa65::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ed25519_ml_dsa65_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Returns all `Ed25519FnDsa512` hybrid public keys for the given key id from the keystore.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<ed25519_fn_dsa512::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ed25519_fn_dsa512_public_keys(id)
+	}
+
+	/// Generate an `Ed25519FnDsa512` hybrid key for the given key type using an optional `seed` and
+	/// store it in the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<ed25519_fn_dsa512::Public, 929> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ed25519_fn_dsa512_generate_new(id, seed)
+			.expect("`ed25519_fn_dsa512_generate` failed")
+	}
+
+	/// Sign the given `msg` with the `Ed25519FnDsa512` hybrid key that corresponds to the given
+	/// public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&ed25519_fn_dsa512::Public, 929>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<ed25519_fn_dsa512::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ed25519_fn_dsa512_sign(id, pub_key, msg)
 			.ok()
 			.flatten()
 	}
@@ -2466,6 +2596,28 @@ mod tests {
 			let mut bad = sig;
 			bad.0[0] ^= 1;
 			assert!(!crypto::ml_dsa65_verify(&bad, b"msg", &public));
+			// A signature made with the empty context does not verify with a non-empty one.
+			assert!(!crypto::ml_dsa65_verify_with_context(&sig, b"msg", b"LABEL", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_verify_with_context_host_function_works() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::ml_dsa65_generate(id, Some(b"//Alice".to_vec()));
+			let sig = crypto::ml_dsa65_sign(id, &public, b"msg").unwrap();
+			// Empty-context signature fails verification under the non-empty context LABEL.
+			assert!(!crypto::ml_dsa65_verify_with_context(&sig, b"msg", b"LABEL", &public));
+			// A signature made explicitly with context LABEL verifies under LABEL only.
+			let pair = sp_core::ml_dsa65::Pair::from_string("//Alice", None).unwrap();
+			let ctx_sig = pair.sign_with_context(b"msg", b"LABEL");
+			assert!(crypto::ml_dsa65_verify_with_context(&ctx_sig, b"msg", b"LABEL", &public));
+			assert!(!crypto::ml_dsa65_verify_with_context(&ctx_sig, b"msg", b"msg", &public));
 		});
 	}
 
@@ -2508,6 +2660,26 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_verify_with_context_host_function_works() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::fn_dsa512_generate(id, Some(b"//Alice".to_vec()));
+			let sig = crypto::fn_dsa512_sign(id, &public, b"msg").unwrap();
+			// Empty-context signature fails verification under the non-empty context LABEL.
+			assert!(!crypto::fn_dsa512_verify_with_context(&sig, b"msg", b"LABEL", &public));
+			// A signature made with context LABEL verifies only under that context.
+			let pair = sp_core::fn_dsa512::Pair::from_string("//Alice", None).unwrap();
+			let ctx_sig = pair.sign_with_context(b"msg", b"LABEL");
+			assert!(crypto::fn_dsa512_verify_with_context(&ctx_sig, b"msg", b"LABEL", &public));
+			assert!(!crypto::fn_dsa512_verify_with_context(&ctx_sig, b"msg", b"msg", &public));
+		});
+	}
+
+	#[test]
 	#[cfg(feature = "fn-dsa-1024")]
 	fn fn_dsa1024_host_functions_work() {
 		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
@@ -2523,6 +2695,44 @@ mod tests {
 			let mut bad = sig;
 			bad.0[0] ^= 1;
 			assert!(!crypto::fn_dsa1024_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::ed25519_ml_dsa65_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::ed25519_ml_dsa65_public_keys(id), vec![public]);
+			let sig = crypto::ed25519_ml_dsa65_sign(id, &public, b"msg").unwrap();
+			assert!(sp_core::hybrid::ed25519_ml_dsa65::verify(&sig, b"msg", &public));
+			assert!(!sp_core::hybrid::ed25519_ml_dsa65::verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!sp_core::hybrid::ed25519_ml_dsa65::verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::ed25519_fn_dsa512_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::ed25519_fn_dsa512_public_keys(id), vec![public]);
+			let sig = crypto::ed25519_fn_dsa512_sign(id, &public, b"msg").unwrap();
+			assert!(sp_core::hybrid::ed25519_fn_dsa512::verify(&sig, b"msg", &public));
+			assert!(!sp_core::hybrid::ed25519_fn_dsa512::verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!sp_core::hybrid::ed25519_fn_dsa512::verify(&bad, b"msg", &public));
 		});
 	}
 

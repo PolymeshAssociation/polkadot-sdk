@@ -218,6 +218,7 @@ pub fn to_authorities(vec: Vec<(u64, u64)>) -> AuthorityList {
 		.collect()
 }
 
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 pub fn extract_keyring(id: &AuthorityId) -> Ed25519Keyring {
 	let mut raw_public = [0; 32];
 	raw_public.copy_from_slice(id.as_ref());
@@ -314,6 +315,7 @@ pub fn initialize_block(number: u64, parent_hash: H256) {
 	System::initialize(&number, &parent_hash, &Default::default());
 }
 
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 pub fn generate_equivocation_proof(
 	set_id: SetId,
 	vote1: (RoundNumber, H256, u64, &Ed25519Keyring),

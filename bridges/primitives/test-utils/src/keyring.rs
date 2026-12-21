@@ -64,7 +64,13 @@ impl Account {
 
 impl From<Account> for AuthorityId {
 	fn from(p: Account) -> Self {
-		sp_application_crypto::UncheckedFrom::unchecked_from(p.public().to_bytes())
+		use sp_application_crypto::ByteArray;
+		// Under hybrid GRANDPA this zero-pads an ed25519 key into a PQ-sized id. The bridge
+		// justification tests that use it cannot verify under `pq-hybrid`; they are PoC-only.
+		let mut raw = vec![0u8; <AuthorityId as ByteArray>::LEN];
+		let bytes = p.public().to_bytes();
+		raw[..bytes.len()].copy_from_slice(&bytes);
+		AuthorityId::try_from(&raw[..]).expect("authority id has the expected length; qed")
 	}
 }
 

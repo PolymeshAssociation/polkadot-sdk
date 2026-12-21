@@ -60,3 +60,10 @@ bandersnatch-experimental = [
 	"sp-core/bandersnatch-experimental",
 	"sp-io/bandersnatch-experimental",
 ]
+
+# Post-quantum and hybrid application crypto, one feature per scheme (see the same features of
+# `sp-core` and `sp-io`).
+ml-dsa-65 = ["sp-core/ml-dsa-65", "sp-io/ml-dsa-65"]
+fn-dsa-512 = ["sp-core/fn-dsa-512", "sp-io/fn-dsa-512"]
+hybrid-ed25519-ml-dsa-65 = ["sp-core/hybrid-ed25519-ml-dsa-65", "sp-io/hybrid-ed25519-ml-dsa-65"]
+hybrid-ed25519-fn-dsa-512 = ["sp-core/hybrid-ed25519-fn-dsa-512", "sp-io/hybrid-ed25519-fn-dsa-512"]

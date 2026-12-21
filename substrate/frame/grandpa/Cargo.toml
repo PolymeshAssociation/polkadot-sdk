@@ -88,3 +88,7 @@ try-runtime = [
 	"pallet-timestamp/try-runtime",
 	"sp-runtime/try-runtime",
 ]
+
+# Hybrid GRANDPA signatures (PoC). At most one is enabled.
+pq-hybrid = ["sp-consensus-grandpa/pq-hybrid"]
+pq-hybrid-fn-dsa = ["sp-consensus-grandpa/pq-hybrid-fn-dsa"]

@@ -58,11 +58,14 @@ mod default_weights;
 mod equivocation;
 pub mod migrations;
 
-#[cfg(any(feature = "runtime-benchmarks", test))]
+#[cfg(all(
+	any(feature = "runtime-benchmarks", test),
+	not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))
+))]
 mod benchmarking;
-#[cfg(all(feature = "std", test))]
+#[cfg(all(feature = "std", test, not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))))]
 mod mock;
-#[cfg(all(feature = "std", test))]
+#[cfg(all(feature = "std", test, not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))))]
 mod tests;
 
 pub use equivocation::{EquivocationOffence, EquivocationReportSystem, TimeSlot};

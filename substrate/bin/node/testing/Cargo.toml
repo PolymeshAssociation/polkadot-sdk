@@ -28,6 +28,7 @@ node-primitives = { default-features = true, workspace = true }
 pallet-asset-conversion = { default-features = true, workspace = true }
 pallet-asset-conversion-tx-payment = { default-features = true, workspace = true }
 pallet-revive = { default-features = true, workspace = true }
+pallet-im-online = { default-features = true, workspace = true, features = ["ml-dsa-65"] }
 pallet-skip-feeless-payment = { default-features = true, workspace = true }
 sc-block-builder = { default-features = true, workspace = true }
 sc-client-api = { default-features = true, workspace = true }
@@ -39,6 +40,8 @@ sp-api = { default-features = true, workspace = true }
 sp-block-builder = { default-features = true, workspace = true }
 sp-blockchain = { default-features = true, workspace = true }
 sp-consensus = { default-features = true, workspace = true }
+sp-consensus-grandpa = { default-features = true, workspace = true }
+sp-consensus-pq-seal = { default-features = true, workspace = true }
 sp-core = { default-features = true, workspace = true }
 sp-crypto-hashing = { default-features = true, workspace = true }
 sp-inherents = { default-features = true, workspace = true }
@@ -47,3 +50,9 @@ sp-runtime = { default-features = true, workspace = true }
 sp-timestamp = { workspace = true }
 substrate-test-client = { workspace = true }
 tempfile = { workspace = true }
+
+[features]
+pq-fn-dsa = [
+	"kitchensink-runtime/pq-fn-dsa",
+	"pallet-im-online/fn-dsa-512",
+]

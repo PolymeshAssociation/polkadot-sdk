@@ -25,6 +25,10 @@ use sp_core::bandersnatch;
 use sp_core::fn_dsa1024;
 #[cfg(feature = "fn-dsa-512")]
 use sp_core::fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+use sp_core::hybrid::ed25519_fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+use sp_core::hybrid::ed25519_ml_dsa65;
 #[cfg(feature = "ml-dsa-44")]
 use sp_core::ml_dsa44;
 #[cfg(feature = "ml-dsa-65")]
@@ -420,6 +424,54 @@ impl Keystore for MemoryKeystore {
 		msg: &[u8],
 	) -> Result<Option<fn_dsa1024::Signature>, Error> {
 		self.sign::<fn_dsa1024::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_ml_dsa65::Public> {
+		self.public_keys::<ed25519_ml_dsa65::Pair>(key_type)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ed25519_ml_dsa65::Public, Error> {
+		self.generate_new::<ed25519_ml_dsa65::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ed25519_ml_dsa65::Public,
+		msg: &[u8],
+	) -> Result<Option<ed25519_ml_dsa65::Signature>, Error> {
+		self.sign::<ed25519_ml_dsa65::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_fn_dsa512::Public> {
+		self.public_keys::<ed25519_fn_dsa512::Pair>(key_type)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ed25519_fn_dsa512::Public, Error> {
+		self.generate_new::<ed25519_fn_dsa512::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ed25519_fn_dsa512::Public,
+		msg: &[u8],
+	) -> Result<Option<ed25519_fn_dsa512::Signature>, Error> {
+		self.sign::<ed25519_fn_dsa512::Pair>(key_type, public, msg)
 	}
 
 	#[cfg(feature = "bls-experimental")]

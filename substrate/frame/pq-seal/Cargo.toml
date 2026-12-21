@@ -1,0 +1,57 @@
+[package]
+name = "pallet-pq-seal"
+version = "0.1.0"
+authors.workspace = true
+description = "FRAME pallet holding the post-quantum block seal authority keys"
+edition.workspace = true
+license = "Apache-2.0"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+codec = { workspace = true }
+scale-info = { features = ["derive"], workspace = true }
+frame-support = { workspace = true }
+frame-system = { workspace = true }
+pallet-session = { workspace = true }
+sp-staking = { workspace = true }
+sp-session = { workspace = true }
+sp-consensus-babe = { workspace = true }
+sp-core = { workspace = true }
+sp-application-crypto = { workspace = true }
+sp-consensus-pq-seal = { workspace = true }
+sp-runtime = { workspace = true }
+sp-std = { workspace = true }
+
+[dev-dependencies]
+sp-core = { workspace = true }
+sp-application-crypto = { workspace = true }
+sp-io = { workspace = true }
+
+[features]
+default = ["std"]
+std = [
+	"codec/std",
+	"scale-info/std",
+	"frame-support/std",
+	"frame-system/std",
+	"pallet-session/std",
+	"sp-staking/std",
+	"sp-session/std",
+	"sp-consensus-babe/std",
+	"sp-core/std",
+	"sp-application-crypto/std",
+	"sp-consensus-pq-seal/std",
+	"sp-runtime/std",
+	"sp-std/std",
+]
+fn-dsa = ["sp-consensus-pq-seal/fn-dsa"]
+try-runtime = [
+	"frame-support/try-runtime",
+	"frame-system/try-runtime",
+	"pallet-session/try-runtime",
+	"sp-runtime/try-runtime",
+]

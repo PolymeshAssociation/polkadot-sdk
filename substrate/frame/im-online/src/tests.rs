@@ -122,7 +122,7 @@ fn heartbeat(
 
 	ImOnline::pre_dispatch(&crate::Call::heartbeat {
 		heartbeat: heartbeat.clone(),
-		signature: signature.clone(),
+		signature: Box::new(signature.clone()),
 	})
 	.map_err(|e| match e {
 		TransactionValidityError::Invalid(InvalidTransaction::Custom(INVALID_VALIDATORS_LEN)) => {
@@ -130,7 +130,7 @@ fn heartbeat(
 		},
 		e @ _ => <&'static str>::from(e),
 	})?;
-	ImOnline::heartbeat(RuntimeOrigin::none(), heartbeat, signature)
+	ImOnline::heartbeat(RuntimeOrigin::none(), heartbeat, Box::new(signature))
 }
 
 #[test]

@@ -52,6 +52,14 @@ pub mod ecdsa;
 #[cfg(feature = "bls-experimental")]
 pub mod ecdsa_bls381;
 pub mod ed25519;
+#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+pub mod ed25519_fn_dsa512;
+#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+pub mod ed25519_ml_dsa65;
+#[cfg(feature = "fn-dsa-512")]
+pub mod fn_dsa512;
+#[cfg(feature = "ml-dsa-65")]
+pub mod ml_dsa65;
 pub mod sr25519;
 mod traits;
 

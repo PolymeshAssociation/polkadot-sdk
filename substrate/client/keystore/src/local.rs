@@ -61,6 +61,14 @@ sp_keystore::fn_dsa1024_enabled! {
 use sp_core::fn_dsa1024;
 }
 
+sp_keystore::ed25519_ml_dsa65_enabled! {
+use sp_core::hybrid::ed25519_ml_dsa65;
+}
+
+sp_keystore::ed25519_fn_dsa512_enabled! {
+use sp_core::hybrid::ed25519_fn_dsa512;
+}
+
 use crate::{Error, Result};
 
 /// The usual file-name length limit (ext4, XFS, Btrfs, APFS, NTFS).
@@ -511,6 +519,60 @@ impl Keystore for LocalKeystore {
 		}
 	}
 
+	sp_keystore::ed25519_ml_dsa65_enabled! {
+		fn ed25519_ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_ml_dsa65::Public> {
+			self.public_keys::<ed25519_ml_dsa65::Pair>(key_type)
+		}
+
+		/// Generate a new `Ed25519MlDsa65` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn ed25519_ml_dsa65_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<ed25519_ml_dsa65::Public, TraitError> {
+			self.generate_new::<ed25519_ml_dsa65::Pair>(key_type, seed)
+		}
+
+		fn ed25519_ml_dsa65_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &ed25519_ml_dsa65::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<ed25519_ml_dsa65::Signature>, TraitError> {
+			self.sign::<ed25519_ml_dsa65::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::ed25519_fn_dsa512_enabled! {
+		fn ed25519_fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<ed25519_fn_dsa512::Public> {
+			self.public_keys::<ed25519_fn_dsa512::Pair>(key_type)
+		}
+
+		/// Generate a new `Ed25519FnDsa512` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn ed25519_fn_dsa512_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<ed25519_fn_dsa512::Public, TraitError> {
+			self.generate_new::<ed25519_fn_dsa512::Pair>(key_type, seed)
+		}
+
+		fn ed25519_fn_dsa512_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &ed25519_fn_dsa512::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<ed25519_fn_dsa512::Signature>, TraitError> {
+			self.sign::<ed25519_fn_dsa512::Pair>(key_type, public, msg)
+		}
+	}
+
 	sp_keystore::bls_experimental_enabled! {
 		fn bls381_public_keys(&self, key_type: KeyTypeId) -> Vec<bls381::Public> {
 			self.public_keys::<bls381::Pair>(key_type)
@@ -938,6 +1000,41 @@ mod tests {
 		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
 		assert_eq!(store.ml_dsa65_public_keys(TEST_KEY_TYPE).len(), 2);
 		assert!(store.ml_dsa65_sign(TEST_KEY_TYPE, &alice, b"msg").unwrap().is_some());
+	}
+
+	#[test]
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn hybrid_keys_in_memory_and_on_disk() {
+		use sp_core::hybrid::ed25519_ml_dsa65;
+		let store = LocalKeystore::in_memory();
+		let public = store.ed25519_ml_dsa65_generate_new(TEST_KEY_TYPE, None).unwrap();
+		assert_eq!(store.ed25519_ml_dsa65_public_keys(TEST_KEY_TYPE), vec![public]);
+		let sig = store.ed25519_ml_dsa65_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ed25519_ml_dsa65::verify(&sig, b"msg", &public));
+		// `sign_with` dispatches on the scheme's crypto id.
+		let encoded = store
+			.sign_with(TEST_KEY_TYPE, ed25519_ml_dsa65::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let decoded = ed25519_ml_dsa65::Signature::try_from(&encoded[..]).unwrap();
+		assert!(ed25519_ml_dsa65::verify(&decoded, b"msg", &public));
+
+		// On disk, the hybrid key file is named after a hash of the public key and survives
+		// reopening the keystore.
+		let temp_dir = TempDir::new().unwrap();
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		let public = store.ed25519_ml_dsa65_generate_new(TEST_KEY_TYPE, None).unwrap();
+		let names: Vec<String> = fs::read_dir(temp_dir.path())
+			.unwrap()
+			.map(|e| e.unwrap().file_name().into_string().unwrap())
+			.collect();
+		assert_eq!(names.len(), 1);
+		assert!(names[0].ends_with(HASHED_SUFFIX));
+		assert!(names[0].len() <= MAX_FILE_NAME_LEN);
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		assert_eq!(store.ed25519_ml_dsa65_public_keys(TEST_KEY_TYPE), vec![public]);
+		let sig = store.ed25519_ml_dsa65_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ed25519_ml_dsa65::verify(&sig, b"msg", &public));
 	}
 
 	#[test]
