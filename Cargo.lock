@@ -23575,8 +23575,15 @@ dependencies = [
 name = "sp-chunk-allocator"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "dlmalloc",
+ "parity-scale-codec",
  "sc-allocator 36.0.0",
+ "sc-executor-common 0.44.0",
+ "sc-executor-wasmtime 0.44.0",
+ "sc-runtime-test",
+ "sp-externalities 0.32.0",
+ "sp-io 45.0.0",
  "sp-wasm-interface 24.0.0",
 ]
 
