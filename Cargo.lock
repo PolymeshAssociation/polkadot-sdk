@@ -1950,7 +1950,7 @@ dependencies = [
  "bitflags 2.9.4",
  "cexpr",
  "clang-sys",
- "itertools 0.11.0",
+ "itertools 0.13.0",
  "proc-macro2 1.0.95",
  "quote 1.0.40",
  "regex",
@@ -5740,11 +5740,13 @@ checksum = "86e3bdc80eee6e16b2b6b0f87fbc98c04bee3455e35174c0de1a125d0688c632"
 
 [[package]]
 name = "dlmalloc"
-version = "0.2.4"
+version = "0.2.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "203540e710bfadb90e5e29930baf5d10270cec1f43ab34f46f78b147b2de715a"
+checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
 dependencies = [
+ "cfg-if",
  "libc",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -11238,7 +11240,7 @@ version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77e878c846a8abae00dd069496dbe8751b16ac1c3d6bd2a7283a938e8228f90d"
 dependencies = [
- "proc-macro-crate 1.3.1",
+ "proc-macro-crate 3.1.0",
  "proc-macro2 1.0.95",
  "quote 1.0.40",
  "syn 2.0.98",
@@ -18205,8 +18207,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8650aabb6c35b860610e9cff5dc1af886c9e25073b7b1712a68972af4281302"
 dependencies = [
  "bytes",
- "heck 0.4.1",
- "itertools 0.11.0",
+ "heck 0.5.0",
+ "itertools 0.13.0",
  "log",
  "multimap",
  "once_cell",
@@ -18225,7 +18227,7 @@ version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac6c3320f9abac597dcbc668774ef006702672474aad53c6d596b62e487b40b1"
 dependencies = [
- "heck 0.4.1",
+ "heck 0.5.0",
  "itertools 0.14.0",
  "log",
  "multimap",
@@ -23570,6 +23572,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sp-chunk-allocator"
+version = "0.1.0"
+dependencies = [
+ "dlmalloc",
+ "sc-allocator 36.0.0",
+ "sp-wasm-interface 24.0.0",
+]
+
+[[package]]
 name = "sp-consensus"
 version = "0.45.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -24047,6 +24058,7 @@ dependencies = [
  "polkavm-derive 0.31.0",
  "rustversion",
  "secp256k1 0.28.2",
+ "sp-chunk-allocator",
  "sp-core 40.0.0",
  "sp-crypto-hashing 0.1.0",
  "sp-externalities 0.32.0",
