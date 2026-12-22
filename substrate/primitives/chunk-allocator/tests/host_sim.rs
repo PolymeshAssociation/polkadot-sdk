@@ -19,7 +19,9 @@
 //! simulated wasm linear memory.
 
 use sc_allocator::{AllocationStats, FreeingBumpHeapAllocator, Memory};
-use sp_chunk_allocator::{ChunkAllocator, HostAllocator, CHUNK_SIZE, LARGE_ALLOCATION_THRESHOLD};
+use sp_chunk_allocator::{
+	ChunkAllocator, HostAllocator, CHUNK_SIZE, LARGE_ALLOCATION_THRESHOLD, PAGE_SIZE,
+};
 use sp_wasm_interface::Pointer;
 use std::{
 	alloc::Layout,
@@ -150,9 +152,9 @@ impl Rng {
 		self.next() % n
 	}
 
-	/// Log-distributed size in `1..=2 MiB`.
+	/// Log-distributed size in `1..=16 MiB`, so both the chunk and the large paths are used.
 	fn size(&mut self) -> usize {
-		let bits = self.below(22);
+		let bits = self.below(25);
 		1 + self.below(1 << bits) as usize
 	}
 }
@@ -182,6 +184,34 @@ fn small_allocations_round_trip() {
 	assert_eq!(stats.large_allocations, 0);
 	// Only whole chunks are held from the host.
 	assert_eq!(host.stats().bytes_allocated as usize, stats.chunks * (CHUNK_SIZE + 8));
+}
+
+/// The largest request `dlmalloc` serves, at the largest alignment it serves, fits one fresh
+/// chunk: it neither falls back to the host nor needs a second chunk.
+#[test]
+fn threshold_request_fits_one_chunk() {
+	for align in [1usize, 8, 16, 4096, PAGE_SIZE] {
+		let (host, mut alloc) = new_alloc();
+		let layout = Layout::from_size_align(LARGE_ALLOCATION_THRESHOLD, align).unwrap();
+		let ptr = unsafe { alloc.alloc(layout) };
+		assert!(!ptr.is_null());
+		assert_eq!(ptr as usize % align, 0);
+		fill(ptr, layout.size(), 0x3C);
+		let stats = alloc.stats();
+		assert_eq!((stats.chunks, stats.large_allocations, stats.fallback_allocations), (1, 0, 0));
+		check(ptr, layout.size(), 0x3C);
+		unsafe { alloc.dealloc(ptr, layout) };
+		assert_only_chunks_left(&host, &alloc);
+	}
+	// Alignments above a page always take the large path.
+	let (_host, mut alloc) = new_alloc();
+	let layout = Layout::from_size_align(64, 2 * PAGE_SIZE).unwrap();
+	let ptr = unsafe { alloc.alloc(layout) };
+	assert_eq!(ptr as usize % layout.align(), 0);
+	assert_eq!(alloc.stats().large_allocations, 1);
+	assert_eq!(alloc.stats().reserved, CHUNK_SIZE);
+	unsafe { alloc.dealloc(ptr, layout) };
+	assert_eq!(alloc.stats().large_allocations, 0);
 }
 
 #[test]
@@ -246,12 +276,12 @@ fn assert_only_chunks_left<const N: usize>(host: &SimHost, alloc: &Alloc<N>) {
 
 #[test]
 fn over_budget_falls_back_to_host() {
-	const N: usize = 4;
+	const N: usize = 2;
 	let (host, mut alloc) = small_budget_alloc::<N>(MAX_PAGES);
 	let layout = Layout::from_size_align(64 * 1024, 8).unwrap();
-	// 12.5 MiB of 64 KiB blocks against a 4 MiB budget.
+	// Twice the budget in 64 KiB blocks.
 	let mut live: Vec<(*mut u8, Layout)> = Vec::new();
-	for i in 0..200u32 {
+	for i in 0..(2 * N * CHUNK_SIZE / layout.size()) as u32 {
 		let ptr = unsafe { alloc.alloc(layout) };
 		assert!(!ptr.is_null());
 		fill(ptr, layout.size(), i as u8);
@@ -274,12 +304,13 @@ fn over_budget_falls_back_to_host() {
 	}
 	assert!(alloc.stats().reserved <= N * CHUNK_SIZE);
 
-	// Reallocating a fallback allocation keeps its contents.
+	// Growing a fallback allocation past a chunk keeps its contents.
 	let (ptr, old) = live.pop().unwrap();
-	let new = unsafe { alloc.realloc(ptr, old, 3 * MIB) };
+	let new_size = 2 * CHUNK_SIZE;
+	let new = unsafe { alloc.realloc(ptr, old, new_size) };
 	assert!(!new.is_null());
 	check(new, old.size(), 0xC3);
-	live.push((new, Layout::from_size_align(3 * MIB, old.align()).unwrap()));
+	live.push((new, Layout::from_size_align(new_size, old.align()).unwrap()));
 
 	for (i, (ptr, layout)) in live.into_iter().enumerate() {
 		if layout.size() == 64 * 1024 {
@@ -327,11 +358,11 @@ fn fallback_preserves_alignment_above_host_alignment() {
 /// a runtime the call traps), after which frees fail too.
 #[test]
 fn fallback_uses_the_whole_host_heap() {
-	const N: usize = 4;
+	const N: usize = 1;
 	// A 16 MiB host heap.
 	let (host, mut alloc) = small_budget_alloc::<N>(256);
 	let layout = Layout::from_size_align(64 * 1024, 8).unwrap();
-	// 15 MiB: well past the 4 MiB budget.
+	// 15 MiB: well past the 8 MiB budget.
 	let live: Vec<_> = (0..240)
 		.map(|_| {
 			let ptr = unsafe { alloc.alloc(layout) };
@@ -357,9 +388,9 @@ fn fallback_uses_the_whole_host_heap() {
 	chunk (`add_segment`), which pins that segment: not every empty chunk can be released"]
 fn empty_chunks_are_returned_on_trim() {
 	let (host, mut alloc) = new_alloc();
-	let layout = Layout::from_size_align(256 * 1024, 8).unwrap();
+	let layout = Layout::from_size_align(MIB, 8).unwrap();
 	let ptrs: Vec<_> = (0..64).map(|_| unsafe { alloc.alloc(layout) }).collect();
-	assert!(alloc.stats().chunks >= 16);
+	assert!(alloc.stats().chunks >= 8);
 	for ptr in ptrs {
 		unsafe { alloc.dealloc(ptr, layout) };
 	}
@@ -377,8 +408,8 @@ fn realloc_preserves_contents_across_paths() {
 	let mut ptr = unsafe { alloc.alloc(layout) };
 	fill(ptr, 16, 0x5A);
 	// Grow like a `Vec` through the chunk path into the large path, then shrink back.
-	let mut sizes: Vec<usize> = (5..=22).map(|s| 1usize << s).collect();
-	sizes.extend((4..22).rev().map(|s| 1usize << s));
+	let mut sizes: Vec<usize> = (5..=24).map(|s| 1usize << s).collect();
+	sizes.extend((4..24).rev().map(|s| 1usize << s));
 	for new_size in sizes {
 		let keep = layout.size().min(new_size);
 		ptr = unsafe { alloc.realloc(ptr, layout, new_size) };
@@ -410,8 +441,8 @@ fn realloc_of_host_pointer_moves_to_runtime_memory() {
 /// one extrinsic is reused by the next.
 #[test]
 fn cross_order_pattern_does_not_accumulate() {
-	const PER_EXTRINSIC: usize = 4 * MIB;
-	let orders = 4..=19; // 16 B ..= 512 KiB
+	const PER_EXTRINSIC: usize = 8 * MIB;
+	let orders = 4..=22; // 16 B ..= 4 MiB
 
 	// Baseline: the host allocator directly.
 	let baseline = SimHost::new(MAX_PAGES);
@@ -526,4 +557,242 @@ fn random_trace() {
 		host.stats().address_space_used as usize / MIB
 	);
 	assert_eq!(host.stats().bytes_allocated as usize, stats.chunks * (CHUNK_SIZE + 8));
+}
+
+/// Size of the runtime's `RuntimeCall` on wasm32 (Polymesh Mainnet runtime, 2026-12).
+const CALL_SIZE: usize = 272;
+/// Alignment of `RuntimeCall` on wasm32.
+const CALL_ALIGN: usize = 16;
+/// Limit on decoded memory per call (`DEFAULT_MAX_CALL_SIZE` in `sp-runtime`).
+const DECODE_CAP: usize = 16 * MIB;
+/// `parity-scale-codec`'s `INITIAL_PREALLOCATION`.
+const CODEC_INITIAL_PREALLOCATION: usize = 16 * 1024;
+/// Default authoring heap (128 MiB); block import gets twice this.
+const AUTHORING_PAGES: u32 = 2048;
+const IMPORT_PAGES: u32 = 2 * AUTHORING_PAGES;
+
+/// The allocator under test, as seen by the decode model.
+trait Heap {
+	fn alloc(&mut self, layout: Layout) -> *mut u8;
+	fn realloc(&mut self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8;
+	fn dealloc(&mut self, ptr: *mut u8, layout: Layout);
+	fn address_space_used(&self) -> usize;
+}
+
+/// The previous runtime allocator: every allocation goes to the host allocator, over-allocating
+/// by `align - 8` for alignments above 8, and `realloc` is allocate, copy, free.
+struct HostOnly(SimHost);
+
+impl Heap for HostOnly {
+	fn alloc(&mut self, layout: Layout) -> *mut u8 {
+		// The decode model never reads the memory, so the host pointer itself is returned.
+		self.0.malloc(layout.size() + layout.align().saturating_sub(8))
+	}
+
+	fn realloc(&mut self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+		let new = self.alloc(Layout::from_size_align(new_size, layout.align()).unwrap());
+		if !new.is_null() {
+			unsafe { std::ptr::copy_nonoverlapping(ptr, new, layout.size().min(new_size)) };
+			self.0.free(ptr);
+		}
+		new
+	}
+
+	fn dealloc(&mut self, ptr: *mut u8, _layout: Layout) {
+		self.0.free(ptr)
+	}
+
+	fn address_space_used(&self) -> usize {
+		self.0.stats().address_space_used as usize
+	}
+}
+
+struct Chunked(SimHost, Box<Alloc<N>>);
+
+impl Chunked {
+	fn new(pages: u32) -> Self {
+		let host = SimHost::new(pages);
+		Self(host.clone(), Box::new(ChunkAllocator::new(host, BUDGET)))
+	}
+}
+
+impl Heap for Chunked {
+	fn alloc(&mut self, layout: Layout) -> *mut u8 {
+		unsafe { self.1.alloc(layout) }
+	}
+
+	fn realloc(&mut self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+		unsafe { self.1.realloc(ptr, layout, new_size) }
+	}
+
+	fn dealloc(&mut self, ptr: *mut u8, layout: Layout) {
+		unsafe { self.1.dealloc(ptr, layout) }
+	}
+
+	fn address_space_used(&self) -> usize {
+		self.0.stats().address_space_used as usize
+	}
+}
+
+/// An extrinsic `Utility::batch([burn, batch(vec![leaf; m]) x M])`, where `leaf` encodes in 3
+/// bytes, shaped so that each inner `Vec<RuntimeCall>` lands in host order `order` (a
+/// `2^(order + 3)`-byte block) and the decoded call fills the decode cap.
+#[derive(Clone, Copy, Debug)]
+struct BatchShape {
+	inner_len: usize,
+	outer_len: usize,
+}
+
+impl BatchShape {
+	fn for_order(order: u32) -> Self {
+		let block = 1usize << (order + 3);
+		let inner_len = block / 2 / CALL_SIZE + 1;
+		let outer_len = (DECODE_CAP - CALL_SIZE) / (CALL_SIZE * (inner_len + 1));
+		Self { inner_len, outer_len }
+	}
+
+	fn encoded_len(&self) -> usize {
+		self.outer_len * (3 * self.inner_len + 6) + 64
+	}
+}
+
+type Allocation = (*mut u8, Layout);
+
+/// Decodes a `Vec<RuntimeCall>` of `len` elements the way `parity-scale-codec` does: chunks that
+/// double in size, each added with `reserve_exact`, so the final capacity is exactly `len`.
+fn decode_vec(
+	heap: &mut dyn Heap,
+	len: usize,
+	mut decode_element: impl FnMut(&mut dyn Heap, usize) -> Result<(), String>,
+) -> Result<Allocation, String> {
+	let mut chunk = CODEC_INITIAL_PREALLOCATION / CALL_SIZE;
+	let (mut ptr, mut cap) = (std::ptr::null_mut(), 0usize);
+	while cap < len {
+		let new_cap = cap + chunk.min(len - cap);
+		ptr = if cap == 0 {
+			heap.alloc(Layout::from_size_align(new_cap * CALL_SIZE, CALL_ALIGN).unwrap())
+		} else {
+			let old = Layout::from_size_align(cap * CALL_SIZE, CALL_ALIGN).unwrap();
+			heap.realloc(ptr, old, new_cap * CALL_SIZE)
+		};
+		if ptr.is_null() {
+			return Err(format!("out of memory growing a Vec<RuntimeCall> to {new_cap}"));
+		}
+		for i in cap..new_cap {
+			decode_element(heap, i)?;
+		}
+		cap = new_cap;
+		chunk = cap;
+	}
+	Ok((ptr, Layout::from_size_align(len * CALL_SIZE, CALL_ALIGN).unwrap()))
+}
+
+/// Decodes one call tree of `shape`; returns every allocation it holds.
+fn decode_call(heap: &mut dyn Heap, shape: BatchShape) -> Result<Vec<Allocation>, String> {
+	let mut held = Vec::new();
+	let outer = decode_vec(heap, shape.outer_len + 1, |heap, i| {
+		// Element 0 is `burn`, which owns no memory.
+		if i > 0 {
+			held.push(decode_vec(heap, shape.inner_len, |_, _| Ok(()))?);
+		}
+		Ok(())
+	})?;
+	held.push(outer);
+	Ok(held)
+}
+
+/// Applies one extrinsic the way `frame-executive` does: the extrinsic is decoded, re-encoded and
+/// decoded again while the first copy is still live; everything is freed afterwards.
+fn apply_extrinsic(heap: &mut dyn Heap, shape: BatchShape) -> Result<(), String> {
+	let mut held = decode_call(heap, shape)?;
+	let encoded = Layout::from_size_align(shape.encoded_len(), 1).unwrap();
+	let encoded_ptr = heap.alloc(encoded);
+	if encoded_ptr.is_null() {
+		return Err("out of memory re-encoding the extrinsic".into());
+	}
+	held.extend(decode_call(heap, shape)?);
+	heap.dealloc(encoded_ptr, encoded);
+	for (ptr, layout) in held.into_iter().rev() {
+		heap.dealloc(ptr, layout);
+	}
+	Ok(())
+}
+
+/// Authoring gives every extrinsic a fresh heap; import applies the whole block on one heap of
+/// twice the size. Returns the import result and the import heap's address space used.
+fn author_and_import(
+	orders: impl IntoIterator<Item = u32> + Clone,
+	new_heap: impl Fn(u32) -> Box<dyn Heap>,
+) -> (Result<(), String>, usize) {
+	for order in orders.clone() {
+		let mut heap = new_heap(AUTHORING_PAGES);
+		let shape = BatchShape::for_order(order);
+		apply_extrinsic(&mut *heap, shape)
+			.unwrap_or_else(|e| panic!("authoring order {order} ({shape:?}): {e}"));
+	}
+	let mut heap = new_heap(IMPORT_PAGES);
+	for order in orders {
+		let shape = BatchShape::for_order(order);
+		// A failed host allocation poisons the host allocator: stop at the first failure.
+		if let Err(e) = apply_extrinsic(&mut *heap, shape) {
+			return (Err(format!("order {order} ({shape:?}): {e}")), heap.address_space_used());
+		}
+	}
+	(Ok(()), heap.address_space_used())
+}
+
+fn host_only(pages: u32) -> Box<dyn Heap> {
+	Box::new(HostOnly(SimHost::new(pages)))
+}
+
+fn chunked(pages: u32) -> Box<dyn Heap> {
+	Box::new(Chunked::new(pages))
+}
+
+/// The model reproduces the import failure with the host allocator alone: every extrinsic fits a
+/// fresh authoring heap, but together they exhaust the import heap.
+#[test]
+fn import_model_fails_with_host_allocator_only() {
+	for orders in [13..=18, 17..=21] {
+		let (result, used) = author_and_import(orders.clone(), host_only);
+		println!("host only, orders {orders:?}: {result:?}, {} MiB", used / MIB);
+		assert!(result.is_err(), "orders {orders:?} imported with the host allocator alone");
+	}
+}
+
+fn assert_imports(orders: std::ops::RangeInclusive<u32>) {
+	let (result, used) = author_and_import(orders.clone(), chunked);
+	println!("chunked, orders {orders:?}: {result:?}, host address space {} MiB", used / MIB);
+	result.unwrap();
+}
+
+/// Orders whose inner vectors are served from chunks.
+#[test]
+fn import_model_succeeds_for_chunk_orders() {
+	assert_imports(13..=18);
+}
+
+/// Orders whose inner vectors are close to, or larger than, a chunk.
+#[test]
+fn import_model_succeeds_for_large_orders() {
+	assert_imports(17..=21);
+}
+
+/// One extrinsic per order the decode cap allows.
+#[test]
+fn import_model_succeeds_for_all_orders() {
+	assert_imports(4..=21);
+}
+
+/// The decode model never exhausts the budget, so no allocation falls back to the host.
+#[test]
+fn import_model_stays_within_budget() {
+	let mut heap = Chunked::new(IMPORT_PAGES);
+	for order in 4..=21 {
+		apply_extrinsic(&mut heap, BatchShape::for_order(order)).unwrap();
+	}
+	let stats = heap.1.stats();
+	println!("{stats:?}");
+	assert_eq!(stats.fallback_allocations, 0, "{stats:?}");
+	assert!(stats.reserved_peak <= BUDGET, "{stats:?}");
 }

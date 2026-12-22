@@ -104,10 +104,12 @@ mod chunk {
 	/// the whole heap stays usable (block import gets twice the authoring heap).
 	///
 	/// Chains that set `:heappages` or change the node's default heap pages must revisit this.
-	pub const BUDGET: usize = 120 * CHUNK_SIZE;
+	pub const BUDGET: usize = 120 << 20;
 
 	/// Capacity of the owned-region table: every region is charged at least one chunk.
 	const MAX_REGIONS: usize = BUDGET / CHUNK_SIZE;
+
+	const _: () = assert!(BUDGET % CHUNK_SIZE == 0, "the budget must be whole chunks");
 
 	/// Chunks and large allocations come from the host allocator interface.
 	struct Host;

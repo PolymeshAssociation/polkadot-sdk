@@ -65,8 +65,14 @@
 //!
 //! # Large allocations
 //!
-//! Requests larger than [`LARGE_ALLOCATION_THRESHOLD`] bypass `dlmalloc` and get a dedicated host
-//! allocation, tracked in the same table and counted against the same budget.
+//! Requests larger than [`LARGE_ALLOCATION_THRESHOLD`] (or aligned to more than a wasm page)
+//! bypass `dlmalloc` and get a dedicated host allocation, tracked in the same table and counted
+//! against the same budget.
+//!
+//! The threshold is just under [`CHUNK_SIZE`], so the host orders a large allocation can land in
+//! are few: a request up to [`CHUNK_SIZE`] lands in the chunk order (where a freed block can be
+//! reused as a chunk, and the other way round), and only larger requests land in higher orders,
+//! where freed blocks are stranded as with the host allocator alone.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -76,20 +82,27 @@ use dlmalloc::{Allocator, Dlmalloc};
 /// Size of a chunk requested from the host.
 ///
 /// A power of two, so the host allocator does not round it up, and every chunk lands in the same
-/// host order.
-pub const CHUNK_SIZE: usize = 1 << 20;
+/// host order. Large enough that almost every allocation is served from chunks (see
+/// [`LARGE_ALLOCATION_THRESHOLD`]).
+pub const CHUNK_SIZE: usize = 8 << 20;
 
 /// Allocations larger than this are served by a dedicated host allocation instead of a chunk.
 ///
-/// Small enough that `dlmalloc` never needs more than one chunk for a single request, including
-/// its own overhead and granularity rounding.
-pub const LARGE_ALLOCATION_THRESHOLD: usize = 512 << 10;
+/// Two wasm pages below [`CHUNK_SIZE`]: `dlmalloc` asks for `size + alignment + overhead`, rounded
+/// up to its 64 KiB granularity, so with alignment at most [`PAGE_SIZE`] a request up to this size
+/// always fits a single fresh chunk.
+pub const LARGE_ALLOCATION_THRESHOLD: usize = CHUNK_SIZE - 2 * PAGE_SIZE;
 
 /// Alignment the host allocator guarantees for every pointer it returns.
 const HOST_ALIGN: usize = 8;
 
 /// The wasm page size, reported to `dlmalloc`.
-const PAGE_SIZE: usize = 64 << 10;
+pub const PAGE_SIZE: usize = 64 << 10;
+
+/// Whether a request is served by a dedicated host allocation instead of `dlmalloc`.
+fn is_large(size: usize, align: usize) -> bool {
+	size > LARGE_ALLOCATION_THRESHOLD || align > PAGE_SIZE
+}
 
 /// The host allocator the chunks are obtained from.
 ///
@@ -361,8 +374,10 @@ fn host_order_size(size: usize) -> Option<usize> {
 /// The runtime-side allocator.
 ///
 /// `N` is the capacity of the owned-region table. Every region is charged at least
-/// [`CHUNK_SIZE`] (a large allocation exceeds [`LARGE_ALLOCATION_THRESHOLD`], so its host order is
-/// at least [`CHUNK_SIZE`]), so `N = budget / CHUNK_SIZE` is always enough.
+/// [`CHUNK_SIZE`] (a large allocation exceeds [`LARGE_ALLOCATION_THRESHOLD`] or is aligned to more
+/// than [`PAGE_SIZE`], so its host order is at least [`CHUNK_SIZE`]), so `N = budget / CHUNK_SIZE`
+/// is always enough. A large allocation that would be charged less (a small request with a huge
+/// alignment) is charged [`CHUNK_SIZE`].
 pub struct ChunkAllocator<H, const N: usize> {
 	dlmalloc: Dlmalloc<ChunkSource<H, N>>,
 }
@@ -397,7 +412,7 @@ impl<H: HostAllocator + Send, const N: usize> ChunkAllocator<H, N> {
 	///
 	/// Same contract as [`core::alloc::GlobalAlloc::alloc`]: `layout` must have a non-zero size.
 	pub unsafe fn alloc(&mut self, layout: Layout) -> *mut u8 {
-		if layout.size() > LARGE_ALLOCATION_THRESHOLD {
+		if is_large(layout.size(), layout.align()) {
 			return unsafe { self.alloc_large(layout) };
 		}
 		let ptr = unsafe { self.dlmalloc.malloc(layout.size(), layout.align()) };
@@ -415,6 +430,8 @@ impl<H: HostAllocator + Send, const N: usize> ChunkAllocator<H, N> {
 			return ptr::null_mut();
 		};
 		let Some(charge) = host_order_size(size) else { return ptr::null_mut() };
+		// Keeps `N = budget / CHUNK_SIZE` sufficient for the region table.
+		let charge = charge.max(CHUNK_SIZE);
 
 		let mut ptr = self.source().reserve(RegionKind::Large, size, charge);
 		if ptr.is_null() {
@@ -489,7 +506,7 @@ impl<H: HostAllocator + Send, const N: usize> ChunkAllocator<H, N> {
 	/// Same contract as [`core::alloc::GlobalAlloc::realloc`], except that `ptr` may also be a
 	/// pointer returned by the host allocator.
 	pub unsafe fn realloc(&mut self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-		if layout.size() <= LARGE_ALLOCATION_THRESHOLD && new_size <= LARGE_ALLOCATION_THRESHOLD {
+		if !is_large(layout.size(), layout.align()) && !is_large(new_size, layout.align()) {
 			if let Some((_, RegionKind::Chunk, _)) = self.source().lookup(ptr as usize) {
 				let new =
 					unsafe { self.dlmalloc.realloc(ptr, layout.size(), layout.align(), new_size) };
