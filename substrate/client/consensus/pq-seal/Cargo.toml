@@ -13,7 +13,6 @@ workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-futures = { workspace = true }
 sc-client-api = { workspace = true }
 sp-blockchain = { workspace = true }
 log = { workspace = true }
@@ -29,9 +28,8 @@ sp-runtime = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 sp-keystore = { workspace = true, features = ["std", "ml-dsa-65", "fn-dsa-512"] }
-sp-io = { workspace = true }
 
 [features]
 fn-dsa = ["sp-consensus-pq-seal/fn-dsa"]
-# PoC attacker: propose blocks without the PQ seal.
+# PoC attacker: propose blocks whose PQ seal has one flipped byte.
 pq-attack = []

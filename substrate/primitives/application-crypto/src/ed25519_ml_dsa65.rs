@@ -91,30 +91,8 @@ impl RuntimePublic for Public {
 		owner: &[u8],
 		proof_of_possession: &Self::ProofOfPossession,
 	) -> bool {
-		let proof_of_possession_statement = Pair::proof_of_possession_statement(owner);
-		let m_prime =
-			sp_core::hybrid::message_representative(LABEL, &proof_of_possession_statement);
-		let public: &[u8] = self.as_ref();
-		let proof: &[u8] = proof_of_possession.as_ref();
-		let (Ok(ed_public), Ok(ed_proof)) = (
-			sp_core::ed25519::Public::try_from(&public[..32]),
-			sp_core::ed25519::Signature::try_from(&proof[..64]),
-		) else {
-			return false;
-		};
-		let (Ok(pq_public), Ok(pq_proof)) = (
-			sp_core::ml_dsa65::Public::try_from(&public[32..]),
-			sp_core::ml_dsa65::Signature::try_from(&proof[64..]),
-		) else {
-			return false;
-		};
-		sp_io::crypto::ed25519_verify(&ed_proof, &m_prime, &ed_public) &&
-			sp_io::crypto::ml_dsa65_verify_with_context(
-				&pq_proof,
-				&m_prime,
-				LABEL.as_bytes(),
-				&pq_public,
-			)
+		let statement = Pair::proof_of_possession_statement(owner);
+		RuntimePublic::verify(self, &statement, proof_of_possession)
 	}
 
 	fn to_raw_vec(&self) -> crate::Vec<u8> {

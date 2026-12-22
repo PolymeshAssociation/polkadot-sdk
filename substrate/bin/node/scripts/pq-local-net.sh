@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the 4-validator `local` chain (Alice, Bob, Charlie, Dave) on this machine.
 #
-# Usage: scripts/pq-local-net.sh [--bin PATH] [--chain SPEC] [--base-dir DIR] [--only NAMES]
+# Usage: substrate/bin/node/scripts/pq-local-net.sh [--bin PATH] [--chain SPEC] [--base-dir DIR] [--only NAMES]
 #                                [--no-pq-seal NAMES] [--classical --bin PATH] [-- EXTRA_NODE_ARGS...]
 #   --bin         node binary (default: ./target/release/substrate-node)
 #   --chain       chain id or spec file (default: local)
@@ -9,10 +9,11 @@
 #                 the directory already holds one
 #   --only        comma-separated subset to start, e.g. "alice,bob,charlie" (one validator down)
 #   --no-pq-seal  comma-separated validators started with every session key except the PQ seal key
-#   --classical    start the given binary without PQ keys (baseline binary for phase 6)
+#   --classical   start without PQ keys (classical baseline binary)
 # Node i listens on p2p port 30340+i and RPC port 9950+i. Alice is the bootnode. Ctrl-C stops
 # every node this script started.
 set -euo pipefail
+((BASH_VERSINFO[0] >= 4)) || { echo "needs bash >= 4" >&2; exit 1; }
 
 BIN=./target/release/substrate-node
 CHAIN=local
@@ -35,7 +36,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -x "$BIN" ]] || { echo "node binary not found: $BIN" >&2; exit 1; }
-BASE_DIR="${BASE_DIR:-$(mktemp -d -t pq-local-net)}"
+BASE_DIR="${BASE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/pq-local-net.XXXXXX")}"
 mkdir -p "$BASE_DIR"
 echo "base dir: $BASE_DIR"
 
@@ -84,7 +85,7 @@ for i in "${!NAMES[@]}"; do
   else
     args+=(--bootnodes "$BOOTNODE")
   fi
-  "$BIN" "${args[@]}" "${EXTRA[@]}" > "$BASE_DIR/$name.log" 2>&1 &
+  "$BIN" "${args[@]}" ${EXTRA[@]+"${EXTRA[@]}"} > "$BASE_DIR/$name.log" 2>&1 &
   PIDS+=($!)
   echo "$name: pid $! rpc ws://127.0.0.1:$((9950 + i)) log $BASE_DIR/$name.log"
   if [[ ",$NO_PQ_SEAL," == *",$name,"* ]]; then

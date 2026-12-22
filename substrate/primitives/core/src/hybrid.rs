@@ -18,7 +18,7 @@
 //! Hybrid ed25519 + post-quantum signatures ([RFC 10073](https://www.rfc-editor.org/rfc/rfc10073)).
 //!
 //! Both halves sign the message representative
-//! `M' = "CompositeAlgorithmSignatures2025" || Label || 0x00 || SHA-512(M)` (RFC 10073 §6.1 with
+//! `M' = "CompositeAlgorithmSignatures2025" || Label || 0x00 || SHA-512(M)` (RFC 10073 §2.1,
 //! empty context); the post-quantum half signs `M'` with the FIPS 204 / draft FIPS 206 context
 //! `Label`. Keys come from one 64-byte [`crate::pq::Seed`]: the ed25519 half from
 //! `seed.key_seed(*b"he25")`, the post-quantum half from `seed.key_seed(CRYPTO_ID)` inside its own
@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 /// RFC 10073 `Prefix`.
 pub const COMPOSITE_PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
 
-/// The RFC 10073 message representative of `message` under `label` with empty context:
+/// The message representative of `message` under `label` with empty context (RFC 10073 §2.1):
 /// `Prefix || Label || 0x00 || SHA-512(message)`.
 pub fn message_representative(label: &str, message: &[u8]) -> Vec<u8> {
 	let mut m_prime = Vec::with_capacity(COMPOSITE_PREFIX.len() + label.len() + 1 + 64);
@@ -258,7 +258,8 @@ macro_rules! impl_hybrid {
 	};
 }
 
-/// Ed25519 + FN-DSA-512 hybrid signatures (RFC 10073, `COMPSIG-FNDSA512-Ed25519-SHA512`).
+/// Ed25519 + FN-DSA-512 hybrid signatures (RFC 10073 construction; the label is not registered
+/// there).
 #[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
 pub mod ed25519_fn_dsa512 {
 	impl_hybrid!(

@@ -111,7 +111,7 @@ try-runtime = [
 fast-epochs = ["kitchensink-runtime/fast-epochs"]
 pq-hybrid = ["kitchensink-runtime/pq-hybrid"]
 pq-fn-dsa = ["kitchensink-runtime/pq-fn-dsa", "node-testing/pq-fn-dsa"]
-# PoC attacker node: no PQ seal and zeroed PQ half in GRANDPA votes.
+# PoC attacker node: corrupted PQ seal and zeroed PQ half in GRANDPA votes.
 pq-attack = [
 	"pq-hybrid",
 	"sc-consensus-pq-seal/pq-attack",

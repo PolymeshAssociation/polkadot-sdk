@@ -345,7 +345,7 @@ fn report_equivocation_current_set_works() {
 
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		let set_id = CurrentSetId::<Test>::get();
 
@@ -428,7 +428,7 @@ fn report_equivocation_old_set_works() {
 			);
 		}
 
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		let set_id = CurrentSetId::<Test>::get();
 
@@ -489,7 +489,7 @@ fn report_equivocation_invalid_set_id() {
 
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		let key_owner_proof =
 			Historical::prove((sp_consensus_grandpa::KEY_TYPE, &equivocation_key)).unwrap();
@@ -527,7 +527,7 @@ fn report_equivocation_invalid_session() {
 
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		// generate a key ownership proof at set id = 1
 		let key_owner_proof =
@@ -575,7 +575,7 @@ fn report_equivocation_invalid_key_owner_proof() {
 
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		let set_id = CurrentSetId::<Test>::get();
 
@@ -615,7 +615,7 @@ fn report_equivocation_invalid_equivocation_proof() {
 
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		// generate a key ownership proof at set id = 1
 		let key_owner_proof =
@@ -655,14 +655,14 @@ fn report_equivocation_invalid_equivocation_proof() {
 		assert_invalid_equivocation_proof(generate_equivocation_proof(
 			set_id,
 			(1, H256::random(), 10, &equivocation_keyring),
-			(1, H256::random(), 10, &Ed25519Keyring::Charlie),
+			(1, H256::random(), 10, &pair("Charlie")),
 		));
 
 		// votes signed with a key that isn't part of the authority set
 		assert_invalid_equivocation_proof(generate_equivocation_proof(
 			set_id,
 			(1, H256::random(), 10, &equivocation_keyring),
-			(1, H256::random(), 10, &Ed25519Keyring::Dave),
+			(1, H256::random(), 10, &pair("Dave")),
 		));
 	});
 }
@@ -685,7 +685,7 @@ fn report_equivocation_validate_unsigned_prevents_duplicates() {
 		// generate and report an equivocation for the validator at index 0
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 		let set_id = CurrentSetId::<Test>::get();
 
 		let equivocation_proof = generate_equivocation_proof(
@@ -873,7 +873,7 @@ fn valid_equivocation_reports_dont_pay_fees() {
 		start_era(1);
 
 		let equivocation_key = &Grandpa::grandpa_authorities()[0].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 		let set_id = CurrentSetId::<Test>::get();
 
 		// generate an equivocation proof.

@@ -1038,6 +1038,37 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn hybrid_fn_dsa_keys_in_memory_and_on_disk() {
+		use sp_core::hybrid::ed25519_fn_dsa512;
+		let store = LocalKeystore::in_memory();
+		let public = store.ed25519_fn_dsa512_generate_new(TEST_KEY_TYPE, None).unwrap();
+		assert_eq!(store.ed25519_fn_dsa512_public_keys(TEST_KEY_TYPE), vec![public]);
+		let sig = store.ed25519_fn_dsa512_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ed25519_fn_dsa512::verify(&sig, b"msg", &public));
+		let encoded = store
+			.sign_with(TEST_KEY_TYPE, ed25519_fn_dsa512::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let decoded = ed25519_fn_dsa512::Signature::try_from(&encoded[..]).unwrap();
+		assert!(ed25519_fn_dsa512::verify(&decoded, b"msg", &public));
+
+		let temp_dir = TempDir::new().unwrap();
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		let public = store.ed25519_fn_dsa512_generate_new(TEST_KEY_TYPE, None).unwrap();
+		let names: Vec<String> = fs::read_dir(temp_dir.path())
+			.unwrap()
+			.map(|e| e.unwrap().file_name().into_string().unwrap())
+			.collect();
+		assert_eq!(names.len(), 1);
+		assert!(names[0].ends_with(HASHED_SUFFIX));
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		assert_eq!(store.ed25519_fn_dsa512_public_keys(TEST_KEY_TYPE), vec![public]);
+		let sig = store.ed25519_fn_dsa512_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ed25519_fn_dsa512::verify(&sig, b"msg", &public));
+	}
+
+	#[test]
 	fn basic_store() {
 		let temp_dir = TempDir::new().unwrap();
 		let mut store = KeystoreInner::open(temp_dir.path(), None).unwrap();

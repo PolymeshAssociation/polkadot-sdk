@@ -110,7 +110,7 @@ fn create_offender<T: Config>(n: u32, nominators: u32) -> Result<Offender<T>, &'
 	// set some fake keys for the validators.
 	let (keys, proof) = T::generate_session_keys_and_proof(stash.clone());
 	Session::<T>::ensure_can_pay_key_deposit(&stash)?;
-	Session::<T>::set_keys(RawOrigin::Signed(stash.clone()).into(), keys, proof)?;
+	Session::<T>::set_keys(RawOrigin::Signed(stash.clone()).into(), Box::new(keys), proof)?;
 
 	let mut individual_exposures = vec![];
 	let mut nominator_stashes = vec![];

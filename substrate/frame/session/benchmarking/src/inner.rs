@@ -77,7 +77,7 @@ mod benchmarks {
 		assert_ok!(Session::<T>::ensure_can_pay_key_deposit(&v_controller));
 
 		#[extrinsic_call]
-		_(RawOrigin::Signed(v_controller), keys, proof);
+		_(RawOrigin::Signed(v_controller), Box::new(keys), proof);
 
 		Ok(())
 	}
@@ -95,7 +95,11 @@ mod benchmarks {
 		let v_controller = pallet_staking::Pallet::<T>::bonded(&v_stash).ok_or("not stash")?;
 		let (keys, proof) = T::generate_session_keys_and_proof(v_controller.clone());
 		assert_ok!(Session::<T>::ensure_can_pay_key_deposit(&v_controller));
-		Session::<T>::set_keys(RawOrigin::Signed(v_controller.clone()).into(), keys, proof)?;
+		Session::<T>::set_keys(
+			RawOrigin::Signed(v_controller.clone()).into(),
+			Box::new(keys),
+			proof,
+		)?;
 		// Whitelist controller account from further DB operations.
 		let v_controller_key = frame_system::Account::<T>::hashed_key_for(&v_controller);
 		frame_benchmarking::benchmarking::add_to_whitelist(v_controller_key.into());
@@ -176,7 +180,8 @@ fn check_membership_proof_setup<T: Config>(
 		// but not an issue for CI since it is `extra`.
 		let (keys, proof) = T::generate_session_keys_and_proof(controller.clone());
 
-		Session::<T>::set_keys(RawOrigin::Signed(controller).into(), keys, proof).unwrap();
+		Session::<T>::set_keys(RawOrigin::Signed(controller).into(), Box::new(keys), proof)
+			.unwrap();
 	}
 
 	Pallet::<T>::on_initialize(frame_system::pallet_prelude::BlockNumberFor::<T>::one());

@@ -63,7 +63,9 @@ pub mod migrations;
 	not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))
 ))]
 mod benchmarking;
-#[cfg(all(feature = "std", test, not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))))]
+#[cfg(all(feature = "std", test, any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
+mod hybrid_tests;
+#[cfg(all(feature = "std", test))]
 mod mock;
 #[cfg(all(feature = "std", test, not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))))]
 mod tests;

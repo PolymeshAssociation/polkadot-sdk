@@ -79,6 +79,10 @@
 mod benchmarking;
 pub mod migration;
 mod mock;
+#[cfg(any(feature = "ml-dsa-65", feature = "fn-dsa-512"))]
+mod pq_mock;
+#[cfg(all(test, any(feature = "ml-dsa-65", feature = "fn-dsa-512")))]
+mod pq_tests;
 mod tests;
 pub mod weights;
 

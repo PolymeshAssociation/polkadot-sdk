@@ -93,6 +93,7 @@ fn configure_accounts_for_staging_testnet() -> (
 	//
 	// for i in 1 2 3 4 ; do for j in session; do subkey inspect --scheme ecdsa "$secret"//fir//$j//$i; done; done
 
+	// GRANDPA, ImOnline and PQ seal keys derive from the dev phrase.
 	let initial_authorities: Vec<(
 		AccountId,
 		AccountId,

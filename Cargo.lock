@@ -13139,6 +13139,7 @@ dependencies = [
  "sp-application-crypto 45.0.0",
  "sp-core 40.0.0",
  "sp-io 45.0.0",
+ "sp-keystore 0.46.0",
  "sp-runtime 46.0.0",
  "sp-staking",
 ]
@@ -20898,7 +20899,6 @@ name = "sc-consensus-pq-seal"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "futures",
  "log",
  "sc-client-api 45.0.0",
  "sc-consensus",
@@ -20909,7 +20909,6 @@ dependencies = [
  "sp-consensus-babe",
  "sp-consensus-pq-seal",
  "sp-core 40.0.0",
- "sp-io 45.0.0",
  "sp-keystore 0.46.0",
  "sp-runtime 46.0.0",
 ]

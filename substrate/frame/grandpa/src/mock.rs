@@ -18,6 +18,8 @@
 //! Test utilities
 
 #![cfg(test)]
+// Helpers used only by the classical test suite.
+#![cfg_attr(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"), allow(dead_code))]
 
 use crate::{self as pallet_grandpa, AuthorityId, AuthorityList, Config, ConsensusLog};
 use codec::Encode;
@@ -31,9 +33,8 @@ use frame_support::{
 	traits::{ConstU128, ConstU32, ConstU64, OnFinalize, OnInitialize},
 };
 use pallet_session::historical as pallet_session_historical;
-use sp_consensus_grandpa::{RoundNumber, SetId, GRANDPA_ENGINE_ID};
-use sp_core::{ConstBool, H256};
-use sp_keyring::Ed25519Keyring;
+use sp_consensus_grandpa::{AuthorityPair, RoundNumber, SetId, GRANDPA_ENGINE_ID};
+use sp_core::{ConstBool, Pair as _, H256};
 use sp_runtime::{
 	curve::PiecewiseLinear,
 	impl_opaque_keys,
@@ -218,11 +219,20 @@ pub fn to_authorities(vec: Vec<(u64, u64)>) -> AuthorityList {
 		.collect()
 }
 
-#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
-pub fn extract_keyring(id: &AuthorityId) -> Ed25519Keyring {
-	let mut raw_public = [0; 32];
-	raw_public.copy_from_slice(id.as_ref());
-	Ed25519Keyring::from_raw_public(raw_public).unwrap()
+/// The key pair of a named dev validator, independent of the authority crypto scheme.
+pub fn pair(name: &str) -> AuthorityPair {
+	sp_core::Pair::from_string(&format!("//{name}"), None).unwrap()
+}
+
+/// Find the dev key pair whose public key is `id`.
+pub fn extract_pair(id: &AuthorityId) -> AuthorityPair {
+	for name in ["Alice", "Bob", "Charlie", "Dave", "Eve", "Ferdie"] {
+		let pair = pair(name);
+		if pair.public() == *id {
+			return pair;
+		}
+	}
+	panic!("no dev key for authority {id:?}");
 }
 
 pub fn new_test_ext(vec: Vec<(u64, u64)>) -> sp_io::TestExternalities {
@@ -315,18 +325,17 @@ pub fn initialize_block(number: u64, parent_hash: H256) {
 	System::initialize(&number, &parent_hash, &Default::default());
 }
 
-#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 pub fn generate_equivocation_proof(
 	set_id: SetId,
-	vote1: (RoundNumber, H256, u64, &Ed25519Keyring),
-	vote2: (RoundNumber, H256, u64, &Ed25519Keyring),
+	vote1: (RoundNumber, H256, u64, &AuthorityPair),
+	vote2: (RoundNumber, H256, u64, &AuthorityPair),
 ) -> sp_consensus_grandpa::EquivocationProof<H256, u64> {
-	let signed_prevote = |round, hash, number, keyring: &Ed25519Keyring| {
+	let signed_prevote = |round, hash, number, key: &AuthorityPair| {
 		let prevote = finality_grandpa::Prevote { target_hash: hash, target_number: number };
 
 		let prevote_msg = finality_grandpa::Message::Prevote(prevote.clone());
 		let payload = sp_consensus_grandpa::localized_payload(round, set_id, &prevote_msg);
-		let signed = keyring.sign(&payload).into();
+		let signed = key.sign(&payload).into();
 		(prevote, signed)
 	};
 
@@ -337,7 +346,7 @@ pub fn generate_equivocation_proof(
 		set_id,
 		sp_consensus_grandpa::Equivocation::Prevote(finality_grandpa::Equivocation {
 			round_number: vote1.0,
-			identity: vote1.3.public().into(),
+			identity: vote1.3.public(),
 			first: (prevote1, signed1),
 			second: (prevote2, signed2),
 		}),

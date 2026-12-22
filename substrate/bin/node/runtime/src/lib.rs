@@ -3492,8 +3492,8 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 
 	impl sp_consensus_pq_seal::PqSealApi<Block> for Runtime {
 		fn seal_key(slot: u64, authority_index: u32) -> Option<sp_consensus_pq_seal::AuthorityId> {
-			// A block whose slot ends the current epoch rotates the session in its own
-			// `on_initialize`, so it is authored by the next set.
+			// A block whose slot is past the current epoch rotates the session in its own
+			// `on_initialize`, so the next set authors it.
 			let next = u64::from(pallet_babe::GenesisSlot::<Runtime>::get()) != 0
 				&& slot >= u64::from(Babe::current_epoch_start())
 					.saturating_add(EpochDuration::get());

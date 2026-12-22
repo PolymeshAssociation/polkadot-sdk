@@ -3,9 +3,9 @@
 // Copyright (C) Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Offence-report guards for PQ mode. A CRQC can forge classical-only evidence, so BEEFY and
-//! BABE and, in a classical-GRANDPA build, GRANDPA reports are rejected while the PQ seal is
-//! required. Hybrid GRANDPA reports are already checked against both signature halves.
+//! Offence-report guards for PQ mode. While the PQ seal is required, BEEFY reports and, in a
+//! classical-GRANDPA build, GRANDPA reports are rejected, and BABE reports need valid PQ seals on
+//! both headers. Hybrid GRANDPA reports are already checked against both signature halves.
 
 use crate::{Config, SealRequired};
 use codec::{Decode, DecodeWithMemTracking, Encode};

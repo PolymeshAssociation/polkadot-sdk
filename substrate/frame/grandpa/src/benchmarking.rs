@@ -90,7 +90,7 @@ mod tests {
 
 		let equivocation_authority_index = 0;
 		let equivocation_key = &authorities[equivocation_authority_index].0;
-		let equivocation_keyring = extract_keyring(equivocation_key);
+		let equivocation_keyring = extract_pair(equivocation_key);
 
 		new_test_ext_raw_authorities(authorities).execute_with(|| {
 			start_era(1);

@@ -30,6 +30,7 @@ sp-runtime = { features = ["serde"], workspace = true }
 sp-staking = { features = ["serde"], workspace = true }
 
 [dev-dependencies]
+sp-keystore = { workspace = true, features = ["std", "ml-dsa-65", "fn-dsa-512"] }
 pallet-balances = { workspace = true, default-features = false }
 pallet-session = { default-features = true, workspace = true }
 

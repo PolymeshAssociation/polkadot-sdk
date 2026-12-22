@@ -15,7 +15,7 @@ workspace = true
 codec = { workspace = true }
 scale-info = { features = ["derive"], workspace = true }
 sp-api = { workspace = true }
-sp-application-crypto = { workspace = true, features = ["ml-dsa-65", "fn-dsa-512"] }
+sp-application-crypto = { workspace = true, features = ["ml-dsa-65"] }
 sp-core = { workspace = true }
 sp-runtime = { workspace = true }
 sp-std = { workspace = true }
@@ -38,4 +38,4 @@ serde = [
 	"sp-runtime/serde",
 ]
 # Use FN-DSA-512 instead of ML-DSA-65 for the seal key.
-fn-dsa = []
+fn-dsa = ["sp-application-crypto/fn-dsa-512"]

@@ -44,7 +44,7 @@ mod benchmarks {
 		<pallet_session::Pallet<T>>::ensure_can_pay_key_deposit(&caller).unwrap();
 
 		#[extrinsic_call]
-		_(RawOrigin::Signed(caller), keys, proof);
+		_(RawOrigin::Signed(caller), Box::new(keys), proof);
 
 		Ok(())
 	}
@@ -58,7 +58,7 @@ mod benchmarks {
 
 		let _t = pallet_session::Pallet::<T>::set_keys(
 			RawOrigin::Signed(caller.clone()).into(),
-			keys,
+			Box::new(keys),
 			proof,
 		);
 
