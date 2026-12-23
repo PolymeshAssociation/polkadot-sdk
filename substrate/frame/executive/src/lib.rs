@@ -870,6 +870,9 @@ where
 	) -> ApplyExtrinsicResult {
 		sp_io::init_tracing();
 		let encoded = uxt.encode();
+		// Re-decoded below with the depth limit. Drop this copy first, so that only one decoded
+		// extrinsic is alive while it is checked and dispatched.
+		drop(uxt);
 		let encoded_len = encoded.len();
 		sp_tracing::enter_span!(sp_tracing::info_span!("apply_extrinsic",
 			ext=?sp_core::hexdisplay::HexDisplay::from(&encoded)));
@@ -972,6 +975,9 @@ where
 		let encoded = within_span! { sp_tracing::Level::TRACE, "using_encoded";
 			uxt.encode()
 		};
+		// Re-decoded below with the depth limit. Drop this copy first, so that only one decoded
+		// extrinsic is alive while it is validated.
+		drop(uxt);
 
 		let uxt = <Block::Extrinsic as codec::DecodeLimit>::decode_all_with_depth_limit(
 			MAX_EXTRINSIC_DEPTH,
