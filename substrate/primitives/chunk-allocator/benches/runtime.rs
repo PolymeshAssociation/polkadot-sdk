@@ -65,6 +65,7 @@ const WORKLOADS: &[(&str, &[u32])] = &[
 	("bench_vec_growth", &[1_000, 10_000, 100_000]),
 	("bench_btree_map", &[1_000, 10_000, 100_000]),
 	("bench_decode_nested", &[1_000, 10_000, 100_000]),
+	("bench_decode_large_vec", &[100, 1_000, 10_000, 30_000]),
 	("bench_storage_get", &[1, 10, 100, 1_000, 10_000]),
 ];
 

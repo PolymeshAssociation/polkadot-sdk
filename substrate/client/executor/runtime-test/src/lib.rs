@@ -427,6 +427,16 @@ sp_core::wasm_export_functions! {
 		decoded.iter().map(|v| v.len() as u64).sum::<u64>() + encoded.len() as u64
 	}
 
+	// Decodes a `Vec` of `n` 272-byte, 16-aligned elements (the shape of a `RuntimeCall` on
+	// wasm32), so the codec grows one large buffer by repeated reallocation.
+	fn bench_decode_large_vec(n: u32) -> u64 {
+		use sp_runtime::codec::{Compact, Decode, Encode};
+		let mut encoded = Compact(n).encode();
+		encoded.resize(encoded.len() + n as usize * 272, 1);
+		let decoded = Vec::<(u128, [u8; 256])>::decode(&mut &encoded[..]).unwrap();
+		decoded.len() as u64 + decoded.capacity() as u64 + encoded.len() as u64
+	}
+
 	// `n` storage reads: each returns a buffer allocated by the host, freed by the runtime.
 	fn bench_storage_get(n: u32) -> u64 {
 		storage::set(b"bench_storage_get", &[7u8; 32]);
