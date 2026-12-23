@@ -365,6 +365,7 @@ pub trait EthExtra {
 				Self::get_eth_extension(nonce, Zero::zero()),
 			),
 			function: call_info.call,
+			extra_signature_weight: Default::default(),
 		})
 	}
 }

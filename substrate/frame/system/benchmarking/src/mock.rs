@@ -74,6 +74,9 @@ impl frame_system::ExtensionsWeightInfo for MockWeights {
 #[derive_impl(frame_system::config_preludes::TestDefaultConfig)]
 impl frame_system::Config for Test {
 	type Block = Block;
+	// The post-quantum account keys need 32-byte account ids.
+	type AccountId = sp_runtime::AccountId32;
+	type Lookup = sp_runtime::traits::IdentityLookup<sp_runtime::AccountId32>;
 	type ExtensionsWeightInfo = MockWeights;
 }
 
@@ -103,5 +106,9 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
 	let read_runtime_version = MockedReadRuntimeVersion(version.encode());
 	let mut ext = sp_io::TestExternalities::new(t);
 	ext.register_extension(sp_core::traits::ReadRuntimeVersionExt::new(read_runtime_version));
+	// The post-quantum benchmarks make their keys and signatures with the keystore.
+	ext.register_extension(sp_keystore::KeystoreExt::new(
+		sp_keystore::testing::MemoryKeystore::new(),
+	));
 	ext
 }

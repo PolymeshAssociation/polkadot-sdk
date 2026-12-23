@@ -71,7 +71,7 @@ use sp_core::ml_dsa44;
 use sp_core::ml_dsa65;
 #[cfg(feature = "ml-dsa-87")]
 use sp_core::ml_dsa87;
-use sp_core::{ecdsa, ed25519, sr25519};
+use sp_core::{crypto::CryptoTypeId, ecdsa, ed25519, sr25519};
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -322,6 +322,22 @@ impl PqPublicKey {
 }
 
 impl PqSignature {
+	/// The scheme's crypto type id (`sp_core`'s `CRYPTO_ID`).
+	pub fn crypto_id(&self) -> CryptoTypeId {
+		match self {
+			#[cfg(feature = "ml-dsa-44")]
+			Self::MlDsa44(_) => ml_dsa44::CRYPTO_ID,
+			#[cfg(feature = "ml-dsa-65")]
+			Self::MlDsa65(_) => ml_dsa65::CRYPTO_ID,
+			#[cfg(feature = "ml-dsa-87")]
+			Self::MlDsa87(_) => ml_dsa87::CRYPTO_ID,
+			#[cfg(feature = "fn-dsa-512")]
+			Self::FnDsa512(_) => fn_dsa512::CRYPTO_ID,
+			#[cfg(feature = "fn-dsa-1024")]
+			Self::FnDsa1024(_) => fn_dsa1024::CRYPTO_ID,
+		}
+	}
+
 	/// The scheme's codec index.
 	pub fn tag(&self) -> u8 {
 		match self {
@@ -852,6 +868,25 @@ pub enum PqMultiSignature {
 }
 
 impl PqMultiSignature {
+	/// The crypto type id of the post-quantum check this signature needs (of a single-key PQ
+	/// signature, or of a hybrid signature's PQ half); `None` for a classical signature.
+	pub fn pq_crypto_id(&self) -> Option<CryptoTypeId> {
+		match self {
+			Self::Ed25519(_) | Self::Sr25519(_) | Self::Ecdsa(_) | Self::Eth(_) => None,
+			#[cfg(feature = "ml-dsa-44")]
+			Self::MlDsa44(_) => Some(ml_dsa44::CRYPTO_ID),
+			#[cfg(feature = "ml-dsa-65")]
+			Self::MlDsa65(_) => Some(ml_dsa65::CRYPTO_ID),
+			#[cfg(feature = "ml-dsa-87")]
+			Self::MlDsa87(_) => Some(ml_dsa87::CRYPTO_ID),
+			#[cfg(feature = "fn-dsa-512")]
+			Self::FnDsa512(_) => Some(fn_dsa512::CRYPTO_ID),
+			#[cfg(feature = "fn-dsa-1024")]
+			Self::FnDsa1024(_) => Some(fn_dsa1024::CRYPTO_ID),
+			Self::Hybrid(s) => Some(s.pq.crypto_id()),
+		}
+	}
+
 	/// The single-key PQ signature and its included key, if this is one.
 	pub fn single_pq_parts(&self) -> Option<(PqSignature, Option<PqPublicKey>)> {
 		match self {
@@ -978,6 +1013,15 @@ impl Verify for PqMultiSignature {
 		});
 		valid && !undecodable
 	}
+
+	/// The post-quantum check: of a single-key PQ signature, or of a hybrid signature's PQ half
+	/// (its classical half costs no more than the classical check the base extrinsic weight
+	/// covers).
+	fn extra_verify_schemes(&self, mut f: impl FnMut(CryptoTypeId)) {
+		if let Some(id) = self.pq_crypto_id() {
+			f(id)
+		}
+	}
 }
 
 impl From<MultiSignature> for PqMultiSignature {
@@ -1029,6 +1073,157 @@ impl From<SignatureWithKey<ml_dsa44::Public, ml_dsa44::Signature>> for PqMultiSi
 impl From<SignatureWithKey<fn_dsa1024::Public, fn_dsa1024::Signature>> for PqMultiSignature {
 	fn from(x: SignatureWithKey<fn_dsa1024::Public, fn_dsa1024::Signature>) -> Self {
 		Self::FnDsa1024(Box::new(x))
+	}
+}
+
+impl From<ed25519::Public> for EcPublicKey {
+	fn from(x: ed25519::Public) -> Self {
+		Self::Ed25519(x)
+	}
+}
+
+impl From<ed25519::Signature> for EcSignature {
+	fn from(x: ed25519::Signature) -> Self {
+		Self::Ed25519(x)
+	}
+}
+
+impl From<sr25519::Public> for EcPublicKey {
+	fn from(x: sr25519::Public) -> Self {
+		Self::Sr25519(x)
+	}
+}
+
+impl From<sr25519::Signature> for EcSignature {
+	fn from(x: sr25519::Signature) -> Self {
+		Self::Sr25519(x)
+	}
+}
+
+impl From<ecdsa::Public> for EcPublicKey {
+	fn from(x: ecdsa::Public) -> Self {
+		Self::Ecdsa(x)
+	}
+}
+
+impl From<ecdsa::Signature> for EcSignature {
+	fn from(x: ecdsa::Signature) -> Self {
+		Self::Ecdsa(x)
+	}
+}
+
+impl From<ecdsa::KeccakPublic> for EcPublicKey {
+	fn from(x: ecdsa::KeccakPublic) -> Self {
+		Self::Eth(x)
+	}
+}
+
+impl From<ecdsa::KeccakSignature> for EcSignature {
+	fn from(x: ecdsa::KeccakSignature) -> Self {
+		Self::Eth(x)
+	}
+}
+
+/// Signing for clients: transaction signatures and upgrade proofs with `sp_core` key pairs.
+///
+/// A PQ signature signs [`pq_signed_message`], not the plain payload; these helpers build it.
+/// A hardware wallet holding a hybrid key's classical half signs the plain payload itself:
+/// combine its signature with a PQ signature over [`HybridKey::pq_message`] into a
+/// [`HybridSignature`].
+#[cfg(feature = "std")]
+pub mod signing {
+	use super::*;
+	use sp_core::Pair;
+
+	/// Sign a transaction's signed `payload` for `account` with a single post-quantum key.
+	///
+	/// - A native account (its id is the key's [`PqPublicKey::account_id`]) must include the key
+	///   (`include_key`) until it has registered it.
+	/// - An upgraded classical account's key is registered: leave it out.
+	pub fn sign<P>(
+		pair: &P,
+		account: &AccountId32,
+		payload: &[u8],
+		include_key: bool,
+	) -> PqMultiSignature
+	where
+		P: Pair,
+		P::Public: Into<PqPublicKey>,
+		SignatureWithKey<P::Public, P::Signature>: Into<PqMultiSignature>,
+	{
+		let key_hash = PqMultiSigner::from(pair.public().into()).key_hash();
+		let message = pq_signed_message(PQ_TX_DOMAIN, account, include_key, &key_hash, payload);
+		SignatureWithKey {
+			public: include_key.then(|| pair.public()),
+			signature: pair.sign(&message),
+		}
+		.into()
+	}
+
+	/// The proof of possession for upgrading the classical `account` to `key`, by the key's
+	/// post-quantum half `pair` (see [`PqMultiSigner::verify_upgrade_proof`]).
+	pub fn upgrade_proof<P>(pair: &P, key: &PqMultiSigner, account: &AccountId32) -> PqSignature
+	where
+		P: Pair,
+		P::Signature: Into<PqSignature>,
+	{
+		pair.sign(&key.upgrade_message(account)).into()
+	}
+
+	/// A hybrid key pair: a classical key pair (whose account is upgraded) and a post-quantum
+	/// one, both signing every transaction.
+	#[derive(Clone)]
+	pub struct HybridPair<E, P> {
+		/// The classical half: the account's own key.
+		pub ec: E,
+		/// The post-quantum half.
+		pub pq: P,
+	}
+
+	impl<E, P> HybridPair<E, P>
+	where
+		E: Pair,
+		E::Public: Into<EcPublicKey>,
+		E::Signature: Into<EcSignature>,
+		P: Pair,
+		P::Public: Into<PqPublicKey>,
+		P::Signature: Into<PqSignature>,
+	{
+		/// A hybrid key pair from its halves.
+		pub fn new(ec: E, pq: P) -> Self {
+			Self { ec, pq }
+		}
+
+		/// The hybrid key.
+		pub fn key(&self) -> HybridKey {
+			HybridKey { ec: self.ec.public().into(), pq: self.pq.public().into() }
+		}
+
+		/// The account: the classical account of the classical half.
+		pub fn account_id(&self) -> AccountId32 {
+			self.key().account_id()
+		}
+
+		/// The key to register ([`PqMultiSigner::Hybrid`]).
+		pub fn signer(&self) -> PqMultiSigner {
+			self.key().into()
+		}
+
+		/// Sign a transaction's signed `payload`: the classical half signs it as is, the
+		/// post-quantum half signs [`HybridKey::pq_message`].
+		pub fn sign(&self, payload: &[u8]) -> PqMultiSignature {
+			let key = self.key();
+			HybridSignature {
+				ec: self.ec.sign(payload).into(),
+				pq: self.pq.sign(&key.pq_message(&key.account_id(), payload)).into(),
+			}
+			.into()
+		}
+
+		/// The proof of possession for upgrading [`Self::account_id`] to this key.
+		pub fn upgrade_proof(&self) -> PqSignature {
+			upgrade_proof(&self.pq, &self.signer(), &self.account_id())
+		}
 	}
 }
 
@@ -1286,5 +1481,39 @@ mod tests {
 			]
 		);
 		assert!(sig.verify(&b"kat"[..], &who));
+	}
+
+	#[test]
+	fn signing_helpers() {
+		use super::signing::*;
+		let payload = b"payload";
+
+		// A native account, with and without its key.
+		let pair = alice();
+		let native = PqMultiSigner::from(pair.public()).into_account();
+		assert!(sign(&pair, &native, payload, true).verify(&payload[..], &native));
+		let registered = Some(PqMultiSigner::from(pair.public()));
+		let without_key = sign(&pair, &native, payload, false);
+		assert!(!without_key.verify(&payload[..], &native));
+		assert!(without_key.verify_with_keys(payload, &native, |_| registered.clone()));
+
+		// An account upgraded to a single key.
+		let classical = AccountId32::new([7; 32]);
+		let key = PqMultiSigner::from(pair.public());
+		assert!(key.verify_upgrade_proof(&classical, &upgrade_proof(&pair, &key, &classical)));
+		assert!(sign(&pair, &classical, payload, false).verify_with_keys(
+			payload,
+			&classical,
+			|_| Some(key.clone())
+		));
+
+		// A hybrid key.
+		let hybrid =
+			HybridPair::new(sp_core::sr25519::Pair::from_string("//Alice", None).unwrap(), alice());
+		let id = hybrid.account_id();
+		assert_eq!(id, MultiSigner::from(hybrid.ec.public()).into_account());
+		assert!(hybrid.signer().verify_upgrade_proof(&id, &hybrid.upgrade_proof()));
+		assert!(hybrid.sign(payload).verify_with_keys(payload, &id, |_| Some(hybrid.signer())));
+		assert!(!hybrid.sign(payload).verify(&payload[..], &id));
 	}
 }

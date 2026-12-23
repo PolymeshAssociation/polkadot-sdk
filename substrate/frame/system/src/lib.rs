@@ -343,6 +343,7 @@ pub mod pallet {
 			type OnKilledAccount = ();
 			type SystemWeightInfo = ();
 			type ExtensionsWeightInfo = ();
+			type AccountKeyConsideration = ();
 			type SS58Prefix = ();
 			type Version = ();
 			type BlockWeights = ();
@@ -417,6 +418,7 @@ pub mod pallet {
 
 			/// Weight information for the extensions of this pallet.
 			type ExtensionsWeightInfo = ();
+			type AccountKeyConsideration = ();
 
 			/// This is used as an identifier of the chain.
 			type SS58Prefix = ();
@@ -684,6 +686,16 @@ pub mod pallet {
 		///
 		/// See `frame_executive::block_flowchart` for a in-depth explanation when it runs.
 		type PostTransactions: PostTransactions;
+
+		/// The deposit for a registered account key ([`AccountKeys`]), sized by the encoded key.
+		///
+		/// It is held from the account for as long as the key is registered (keys can't be
+		/// removed yet, so for good). `()` for no deposit. Only used with the `pq` features.
+		#[pallet::no_default_bounds]
+		type AccountKeyConsideration: frame_support::traits::Consideration<
+			Self::AccountId,
+			frame_support::traits::Footprint,
+		>;
 	}
 
 	#[pallet::pallet]
@@ -931,8 +943,8 @@ pub mod pallet {
 			ensure!(key.can_upgrade(&id), Error::<T>::AccountKeyNotUpgradable);
 			ensure!(!key.is_degenerate(), Error::<T>::DegenerateAccountKey);
 			ensure!(key.verify_upgrade_proof(&id, &proof), Error::<T>::InvalidAccountKeyProof);
+			Self::insert_account_key(&who, key.clone())?;
 			let key_hash = key.key_hash();
-			AccountKeys::<T>::insert(&who, key);
 			Self::deposit_event(Event::AccountKeyUpgraded { account: who, key_hash });
 			Ok(())
 		}
@@ -956,8 +968,8 @@ pub mod pallet {
 			let single = key.single_pq_key().ok_or(Error::<T>::AccountKeyNotForAccount)?;
 			ensure!(single.account_id() == id, Error::<T>::AccountKeyNotForAccount);
 			ensure!(!key.is_degenerate(), Error::<T>::DegenerateAccountKey);
+			Self::insert_account_key(&who, key.clone())?;
 			let key_hash = key.key_hash();
-			AccountKeys::<T>::insert(&who, key);
 			Self::deposit_event(Event::AccountKeyRegistered { account: who, key_hash });
 			Ok(())
 		}
@@ -1196,6 +1208,12 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type AccountKeys<T: Config> =
 		StorageMap<_, Blake2_128Concat, T::AccountId, sp_runtime::pq::PqMultiSigner, OptionQuery>;
+
+	/// The deposit ticket for each [`AccountKeys`] entry ([`Config::AccountKeyConsideration`]).
+	#[cfg(feature = "pq")]
+	#[pallet::storage]
+	pub type AccountKeyDeposits<T: Config> =
+		StorageMap<_, Blake2_128Concat, T::AccountId, T::AccountKeyConsideration, OptionQuery>;
 
 	#[pallet::storage]
 	#[pallet::getter(fn authorized_upgrade)]
@@ -2711,6 +2729,52 @@ impl<T: Config> Lookup for ChainContext<T> {
 	fn account_key(&self, who: &Self::Target) -> Option<Vec<u8>> {
 		frame_support::storage::unhashed::get_raw(&AccountKeys::<T>::hashed_key_for(who))
 	}
+
+	/// The benchmarked verification weight of `scheme` ([`WeightInfo`]) minus that of sr25519,
+	/// which the base extrinsic weight covers.
+	///
+	/// A scheme enabled in `sp-runtime` but not in this crate (a feature enabled through another
+	/// crate) gets the maximum block weight, so its transactions are never included: enable the
+	/// scheme's feature on `frame-system` too.
+	#[cfg(feature = "pq")]
+	fn extra_verify_weight(&self, scheme: sp_core::crypto::CryptoTypeId) -> Weight {
+		pq_verify_weight::<T>(scheme)
+			.unwrap_or_else(|| T::BlockWeights::get().max_block)
+			.saturating_sub(T::SystemWeightInfo::verify_sr25519())
+	}
+
+	/// One storage read.
+	#[cfg(feature = "pq")]
+	fn account_key_weight(&self) -> Weight {
+		T::DbWeight::get().reads(1)
+	}
+}
+
+/// The benchmarked verification weight of the post-quantum `scheme`, if this crate knows it.
+#[cfg(feature = "pq")]
+fn pq_verify_weight<T: Config>(scheme: sp_core::crypto::CryptoTypeId) -> Option<Weight> {
+	#[cfg(feature = "ml-dsa-44")]
+	if scheme == sp_core::ml_dsa44::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_ml_dsa44());
+	}
+	#[cfg(feature = "ml-dsa-65")]
+	if scheme == sp_core::ml_dsa65::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_ml_dsa65());
+	}
+	#[cfg(feature = "ml-dsa-87")]
+	if scheme == sp_core::ml_dsa87::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_ml_dsa87());
+	}
+	#[cfg(feature = "fn-dsa-512")]
+	if scheme == sp_core::fn_dsa512::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_fn_dsa512());
+	}
+	#[cfg(feature = "fn-dsa-1024")]
+	if scheme == sp_core::fn_dsa1024::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_fn_dsa1024());
+	}
+	let _ = scheme;
+	None
 }
 
 #[cfg(feature = "pq")]
@@ -2726,6 +2790,18 @@ impl<T: Config> Pallet<T> {
 	/// The key registered for `who`, if any.
 	pub fn account_key(who: &T::AccountId) -> Option<sp_runtime::pq::PqMultiSigner> {
 		AccountKeys::<T>::get(who)
+	}
+
+	/// Take the deposit for `key` and register it for `who`.
+	fn insert_account_key(
+		who: &T::AccountId,
+		key: sp_runtime::pq::PqMultiSigner,
+	) -> DispatchResult {
+		use frame_support::traits::{Consideration, Footprint};
+		let deposit = T::AccountKeyConsideration::new(who, Footprint::from_encodable(&key))?;
+		AccountKeyDeposits::<T>::insert(who, deposit);
+		AccountKeys::<T>::insert(who, key);
+		Ok(())
 	}
 }
 

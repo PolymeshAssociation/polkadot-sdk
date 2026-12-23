@@ -144,6 +144,13 @@ pub trait Verify {
 		let _ = account_key;
 		self.verify(msg, signer)
 	}
+
+	/// Calls `f` with the crypto type of each signature check this signature needs beyond the one
+	/// classical check that the base extrinsic weight covers (for weight: see
+	/// [`Lookup::extra_verify_weight`]). The default reports none.
+	fn extra_verify_schemes(&self, f: impl FnMut(sp_core::crypto::CryptoTypeId)) {
+		let _ = f;
+	}
 }
 
 impl Verify for sp_core::ed25519::Signature {
@@ -260,6 +267,19 @@ pub trait Lookup {
 	fn account_key(&self, who: &Self::Target) -> Option<alloc::vec::Vec<u8>> {
 		let _ = who;
 		None
+	}
+
+	/// The weight of one signature check of crypto type `scheme` beyond the classical check
+	/// that the base extrinsic weight covers (see [`Verify::extra_verify_schemes`]). The default
+	/// is zero.
+	fn extra_verify_weight(&self, scheme: sp_core::crypto::CryptoTypeId) -> crate::Weight {
+		let _ = scheme;
+		crate::Weight::zero()
+	}
+
+	/// The weight of one [`Self::account_key`] read. The default is zero.
+	fn account_key_weight(&self) -> crate::Weight {
+		crate::Weight::zero()
 	}
 }
 
