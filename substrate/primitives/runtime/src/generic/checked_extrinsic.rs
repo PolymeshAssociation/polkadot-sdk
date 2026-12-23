@@ -77,6 +77,24 @@ pub struct CheckedExtrinsic<AccountId, Call, ExtensionV0, ExtensionOtherVersions
 
 	/// The function that should be called.
 	pub function: Call,
+
+	/// The weight of checking the signature beyond the classical check that the base extrinsic
+	/// weight covers: post-quantum signature checks and account key reads (see
+	/// [`Verify::extra_verify_schemes`](traits::Verify::extra_verify_schemes)). Zero for
+	/// classical signatures and for extrinsics without a signature.
+	pub extra_signature_weight: Weight,
+}
+
+impl<AccountId, Call, ExtensionV0, ExtensionOtherVersions>
+	CheckedExtrinsic<AccountId, Call, ExtensionV0, ExtensionOtherVersions>
+{
+	/// A checked extrinsic without extra signature weight.
+	pub fn new(
+		format: ExtrinsicFormat<AccountId, ExtensionV0, ExtensionOtherVersions>,
+		function: Call,
+	) -> Self {
+		Self { format, function, extra_signature_weight: Weight::zero() }
+	}
 }
 
 impl<AccountId, Call, ExtensionV0, ExtensionOtherVersions, RuntimeOrigin> traits::Applyable
@@ -157,13 +175,18 @@ where
 	ExtensionOtherVersions: Pipeline<Call>,
 	<Call as Dispatchable>::RuntimeOrigin: AsTransactionAuthorizedOrigin,
 {
-	/// Returns the weight of the extension of this transaction, if present. If the transaction
-	/// doesn't use any extension, the weight returned is equal to zero.
+	/// Returns the weight of the extension of this transaction, if present, plus
+	/// [`Self::extra_signature_weight`]. If the transaction doesn't use any extension, the weight
+	/// returned is equal to zero.
+	///
+	/// The extra signature weight is counted here so that it is in the block weight and the fee,
+	/// and a call's weight refund doesn't refund it.
 	pub fn extension_weight(&self) -> Weight {
-		match &self.format {
+		let extension = match &self.format {
 			ExtrinsicFormat::Bare => Weight::zero(),
 			ExtrinsicFormat::Signed(_, ext) => ext.weight(&self.function),
 			ExtrinsicFormat::General(ext) => ext.weight(&self.function),
-		}
+		};
+		extension.saturating_add(self.extra_signature_weight)
 	}
 }

@@ -323,6 +323,7 @@ impl<'a> Iterator for BlockContentIterator<'a> {
 						RuntimeCall::System(SystemCall::remark { remark: Vec::new() })
 					},
 				},
+				extra_signature_weight: Default::default(),
 			},
 			self.runtime_version.spec_version,
 			self.runtime_version.transaction_version,

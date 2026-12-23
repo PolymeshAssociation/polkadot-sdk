@@ -1559,6 +1559,7 @@ mod extension_weight_tests {
 			let xt = CheckedExtrinsic {
 				format: ExtrinsicFormat::<_, _>::Signed(0, ext.clone()),
 				function: call.clone(),
+				extra_signature_weight: Default::default(),
 			};
 			assert_eq!(xt.extension_weight(), Weight::from_parts(600, 0));
 			let mut info = call.get_dispatch_info();
@@ -1574,6 +1575,7 @@ mod extension_weight_tests {
 			let xt = CheckedExtrinsic {
 				format: ExtrinsicFormat::<_, _>::Signed(0, ext),
 				function: call.clone(),
+				extra_signature_weight: Default::default(),
 			};
 			let post_info = xt.apply::<ExtRuntime>(&info, 0).unwrap().unwrap();
 			// 500 actual call weight + 100 + 200 + 200
@@ -1584,6 +1586,7 @@ mod extension_weight_tests {
 			let xt = CheckedExtrinsic {
 				format: ExtrinsicFormat::<_, _>::Signed(0, ext),
 				function: call.clone(),
+				extra_signature_weight: Default::default(),
 			};
 			let post_info = xt.apply::<ExtRuntime>(&info, 0).unwrap().unwrap();
 			// 500 actual call weight + 50 + 0 + 200
@@ -1594,6 +1597,7 @@ mod extension_weight_tests {
 			let xt = CheckedExtrinsic {
 				format: ExtrinsicFormat::<_, _>::Signed(0, ext),
 				function: call.clone(),
+				extra_signature_weight: Default::default(),
 			};
 			let post_info = xt.apply::<ExtRuntime>(&info, 0).unwrap().unwrap();
 			// 500 actual call weight + 100 + 200 + 300

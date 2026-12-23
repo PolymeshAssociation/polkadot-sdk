@@ -75,6 +75,7 @@ fn xt() -> UncheckedExtrinsic {
 	sign(CheckedExtrinsic {
 		format: sp_runtime::generic::ExtrinsicFormat::Signed(alice(), tx_ext(0, 0)),
 		function: RuntimeCall::Balances(default_transfer_call()),
+		extra_signature_weight: Default::default(),
 	})
 }
 
@@ -92,6 +93,7 @@ fn changes_trie_block() -> (Vec<u8>, Hash) {
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Bare,
 				function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: time }),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(alice(), tx_ext(0, 0)),
@@ -99,6 +101,7 @@ fn changes_trie_block() -> (Vec<u8>, Hash) {
 					dest: bob().into(),
 					value: 69 * DOLLARS,
 				}),
+				extra_signature_weight: Default::default(),
 			},
 		],
 		(time / SLOT_DURATION).into(),
@@ -119,6 +122,7 @@ fn blocks() -> ((Vec<u8>, Hash), (Vec<u8>, Hash)) {
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Bare,
 				function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: time1 }),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(alice(), tx_ext(0, 0)),
@@ -126,6 +130,7 @@ fn blocks() -> ((Vec<u8>, Hash), (Vec<u8>, Hash)) {
 					dest: bob().into(),
 					value: 69 * DOLLARS,
 				}),
+				extra_signature_weight: Default::default(),
 			},
 		],
 		(time1 / SLOT_DURATION).into(),
@@ -139,6 +144,7 @@ fn blocks() -> ((Vec<u8>, Hash), (Vec<u8>, Hash)) {
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Bare,
 				function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: time2 }),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(bob(), tx_ext(0, 0)),
@@ -146,6 +152,7 @@ fn blocks() -> ((Vec<u8>, Hash), (Vec<u8>, Hash)) {
 					dest: alice().into(),
 					value: 5 * DOLLARS,
 				}),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(alice(), tx_ext(1, 0)),
@@ -153,6 +160,7 @@ fn blocks() -> ((Vec<u8>, Hash), (Vec<u8>, Hash)) {
 					dest: bob().into(),
 					value: 15 * DOLLARS,
 				}),
+				extra_signature_weight: Default::default(),
 			},
 		],
 		(time2 / SLOT_DURATION).into(),
@@ -174,10 +182,12 @@ fn block_with_size(time: u64, nonce: u32, size: usize) -> (Vec<u8>, Hash) {
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Bare,
 				function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: time * 1000 }),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(alice(), tx_ext(nonce, 0)),
 				function: RuntimeCall::System(frame_system::Call::remark { remark: vec![0; size] }),
+				extra_signature_weight: Default::default(),
 			},
 		],
 		(time * 1000 / SLOT_DURATION).into(),
