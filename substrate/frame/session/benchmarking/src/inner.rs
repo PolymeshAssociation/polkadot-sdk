@@ -18,7 +18,7 @@
 //! Benchmarks for the Session Pallet.
 // This is separated into its own crate due to cyclic dependency issues.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use sp_runtime::traits::{One, StaticLookup};
 
 use frame_benchmarking::v2::*;

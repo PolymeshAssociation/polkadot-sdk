@@ -33,3 +33,5 @@ sp-keystore = { workspace = true, features = ["std", "ml-dsa-65", "fn-dsa-512"] 
 fn-dsa = ["sp-consensus-pq-seal/fn-dsa"]
 # PoC attacker: propose blocks whose PQ seal has one flipped byte.
 pq-attack = []
+# PoC attacker: propose blocks with no PQ seal.
+pq-attack-unsealed = []

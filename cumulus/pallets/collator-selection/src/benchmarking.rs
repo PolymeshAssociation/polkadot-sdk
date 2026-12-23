@@ -21,7 +21,7 @@ use super::*;
 
 #[allow(unused)]
 use crate::Pallet as CollatorSelection;
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 use core::cmp;
 use cumulus_pallet_session_benchmarking as session_benchmarking;
 use frame_benchmarking::{account, v2::*, whitelisted_caller, BenchmarkError};
@@ -68,7 +68,8 @@ fn register_validators<T: Config + session_benchmarking::Config>(count: u32) -> 
 
 	for (who, keys, proof) in validators.clone() {
 		<session::Pallet<T>>::ensure_can_pay_key_deposit(&who).unwrap();
-		<session::Pallet<T>>::set_keys(RawOrigin::Signed(who).into(), Box::new(keys), proof).unwrap();
+		<session::Pallet<T>>::set_keys(RawOrigin::Signed(who).into(), Box::new(keys), proof)
+			.unwrap();
 	}
 
 	validators.into_iter().map(|(who, _, _)| who).collect()
@@ -148,7 +149,8 @@ mod benchmarks {
 		// set their keys ...
 		for (who, keys, proof) in candidates.clone() {
 			<session::Pallet<T>>::ensure_can_pay_key_deposit(&who).unwrap();
-			<session::Pallet<T>>::set_keys(RawOrigin::Signed(who).into(), Box::new(keys), proof).unwrap();
+			<session::Pallet<T>>::set_keys(RawOrigin::Signed(who).into(), Box::new(keys), proof)
+				.unwrap();
 		}
 		// ... and register them.
 		for (who, _, _) in candidates.iter() {
@@ -289,8 +291,12 @@ mod benchmarks {
 		let (keys, proof) = T::generate_session_keys_and_proof(caller.clone());
 
 		<session::Pallet<T>>::ensure_can_pay_key_deposit(&caller).unwrap();
-		<session::Pallet<T>>::set_keys(RawOrigin::Signed(caller.clone()).into(), Box::new(keys), proof)
-			.unwrap();
+		<session::Pallet<T>>::set_keys(
+			RawOrigin::Signed(caller.clone()).into(),
+			Box::new(keys),
+			proof,
+		)
+		.unwrap();
 
 		#[extrinsic_call]
 		_(RawOrigin::Signed(caller.clone()));
@@ -315,8 +321,12 @@ mod benchmarks {
 		let (keys, proof) = T::generate_session_keys_and_proof(caller.clone());
 
 		<session::Pallet<T>>::ensure_can_pay_key_deposit(&caller).unwrap();
-		<session::Pallet<T>>::set_keys(RawOrigin::Signed(caller.clone()).into(), Box::new(keys), proof)
-			.unwrap();
+		<session::Pallet<T>>::set_keys(
+			RawOrigin::Signed(caller.clone()).into(),
+			Box::new(keys),
+			proof,
+		)
+		.unwrap();
 
 		let target = CandidateList::<T>::get().iter().last().unwrap().who.clone();
 

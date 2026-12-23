@@ -2267,6 +2267,58 @@ async fn grandpa_environment_doesnt_send_equivocation_reports_for_itself() {
 	environment.report_equivocation(equivocation_proof).unwrap();
 }
 
+// The test runtime returns no key ownership proof, so `report_equivocation` returns `Ok` either
+// way. This tests the same-target check.
+#[test]
+fn grandpa_same_target_equivocation_is_detected() {
+	let alice = Ed25519Keyring::Alice;
+	let bob = Ed25519Keyring::Bob;
+	let offender = sp_consensus_grandpa::AuthorityId::from(bob.public());
+	let target_hash = H256::random();
+
+	// A randomized scheme signs one vote twice with two different signatures. The second
+	// signature over a different message stands in for that.
+	let first_sig: sp_consensus_grandpa::AuthoritySignature = alice.sign(&[]).into();
+	let second_sig: sp_consensus_grandpa::AuthoritySignature = alice.sign(&[1u8]).into();
+	assert_ne!(first_sig, second_sig);
+
+	let prevote = |target_hash| finality_grandpa::Prevote { target_hash, target_number: 1 };
+	let precommit = |target_hash| finality_grandpa::Precommit { target_hash, target_number: 1 };
+
+	let same_prevote = sp_consensus_grandpa::Equivocation::Prevote(finality_grandpa::Equivocation {
+		round_number: 1,
+		identity: offender.clone(),
+		first: (prevote(target_hash), first_sig.clone()),
+		second: (prevote(target_hash), second_sig.clone()),
+	});
+	let different_prevote =
+		sp_consensus_grandpa::Equivocation::Prevote(finality_grandpa::Equivocation {
+			round_number: 1,
+			identity: offender.clone(),
+			first: (prevote(target_hash), first_sig.clone()),
+			second: (prevote(H256::random()), first_sig.clone()),
+		});
+	let same_precommit =
+		sp_consensus_grandpa::Equivocation::Precommit(finality_grandpa::Equivocation {
+			round_number: 1,
+			identity: offender.clone(),
+			first: (precommit(target_hash), first_sig.clone()),
+			second: (precommit(target_hash), second_sig),
+		});
+	let different_precommit =
+		sp_consensus_grandpa::Equivocation::Precommit(finality_grandpa::Equivocation {
+			round_number: 1,
+			identity: offender,
+			first: (precommit(target_hash), first_sig.clone()),
+			second: (precommit(H256::random()), first_sig),
+		});
+
+	assert!(environment::is_same_target_equivocation(&same_prevote));
+	assert!(!environment::is_same_target_equivocation(&different_prevote));
+	assert!(environment::is_same_target_equivocation(&same_precommit));
+	assert!(!environment::is_same_target_equivocation(&different_precommit));
+}
+
 #[tokio::test]
 async fn revert_prunes_authority_changes() {
 	sp_tracing::try_init_simple();

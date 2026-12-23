@@ -56,3 +56,7 @@ pq-fn-dsa = [
 	"kitchensink-runtime/pq-fn-dsa",
 	"pallet-im-online/fn-dsa-512",
 ]
+
+[dev-dependencies]
+pallet-pq-seal = { default-features = true, workspace = true }
+sp-consensus-babe = { default-features = true, workspace = true }

@@ -1343,3 +1343,68 @@ async fn allows_skipping_epochs_on_some_forks() {
 
 	assert_eq!(epoch_data, epoch3);
 }
+
+#[tokio::test]
+async fn equivocation_proof_headers_end_in_their_seals() {
+	let mut net = BabeTestNet::new(1);
+	let peer = net.peer(0);
+	let data = peer.data.as_ref().expect("babe link set up during initialization");
+	let client = peer.client().as_client();
+	let block_import = data.block_import.lock().take().expect("import set up during init");
+	let mut proposer_factory = DummyFactory {
+		client: client.clone(),
+		epoch_changes: data.link.epoch_changes.clone(),
+		mutator: Arc::new(|_, _| ()),
+	};
+
+	let genesis = client.expect_header(client.chain_info().genesis_hash).unwrap();
+	let slot_now = InherentDataProvider::from_timestamp_and_slot_duration(
+		*sp_timestamp::InherentDataProvider::from_system_time(),
+		SlotDuration::from_millis(SLOT_DURATION_MS),
+	)
+	.slot();
+	let pre_digest = sp_runtime::generic::Digest {
+		logs: vec![Item::babe_pre_digest(PreDigest::SecondaryPlain(SecondaryPlainPreDigest {
+			authority_index: 0,
+			slot: slot_now,
+		}))],
+	};
+	let mut proposer = proposer_factory.init(&genesis).await.unwrap();
+	let block = proposer.propose_with(pre_digest).await.unwrap().block;
+	let epoch_descriptor = proposer_factory
+		.epoch_changes
+		.shared_data()
+		.epoch_descriptor_for_child_of(
+			descendent_query(&*proposer_factory.client),
+			&genesis.hash(),
+			*genesis.number(),
+			slot_now,
+		)
+		.unwrap()
+		.unwrap();
+	let pair = AuthorityPair::from_string("//Alice", None).unwrap();
+	let seal =
+		|header: &<TestBlock as BlockT>::Header| Item::babe_seal(pair.sign(header.hash().as_ref()));
+	let first_seal = seal(&block.header);
+
+	let mut import = BlockImportParams::new(BlockOrigin::Own, block.header.clone());
+	import.post_digests.push(first_seal);
+	import.body = Some(block.extrinsics);
+	import
+		.insert_intermediate(INTERMEDIATE_KEY, BabeIntermediate::<TestBlock> { epoch_descriptor });
+	import.fork_choice = Some(ForkChoiceStrategy::LongestChain);
+	block_import.import_block(import).await.unwrap();
+
+	let mut second_header = block.header;
+	second_header.state_root = Hash::random();
+	let mut sealed_second = second_header;
+	let second_seal = seal(&sealed_second);
+	sealed_second.digest_mut().push(second_seal);
+
+	let proof = check_equivocation(&*client, slot_now, slot_now, &sealed_second, &pair.public())
+		.unwrap()
+		.expect("equivocation detected");
+	assert!(proof.first_header.digest().logs.last().and_then(Item::as_babe_seal).is_some());
+	assert!(proof.second_header.digest().logs.last().and_then(Item::as_babe_seal).is_some());
+	assert!(sp_consensus_babe::check_equivocation_proof(proof));
+}

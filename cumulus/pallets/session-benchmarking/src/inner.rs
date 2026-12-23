@@ -16,7 +16,7 @@
 //! Benchmarking setup for pallet-session.
 #![cfg(feature = "runtime-benchmarks")]
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 use frame_benchmarking::v2::*;
 use frame_system::RawOrigin;

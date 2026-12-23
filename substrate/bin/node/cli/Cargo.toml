@@ -117,3 +117,5 @@ pq-attack = [
 	"sc-consensus-pq-seal/pq-attack",
 	"sp-consensus-grandpa/pq-attack",
 ]
+# PoC attacker node: proposes blocks without a PQ seal.
+pq-attack-unsealed = ["sc-consensus-pq-seal/pq-attack-unsealed"]

@@ -506,6 +506,18 @@ where
 			}
 		}
 
+		// One vote signed twice under a randomized scheme carries two signatures and the same
+		// target. The runtime rejects such a report.
+		if is_same_target_equivocation(&equivocation) {
+			debug!(
+				target: LOG_TARGET,
+				"Not reporting two signatures on one vote by {:?} in round {}.",
+				equivocation.offender(),
+				equivocation.round_number(),
+			);
+			return Ok(());
+		}
+
 		let is_descendent_of = is_descendent_of(&*self.client, None);
 
 		let (best_block_hash, best_block_number) = {
@@ -1554,5 +1566,15 @@ where
 
 			Err(CommandOrError::Error(e))
 		},
+	}
+}
+
+/// Two signatures on one vote under a randomized scheme carry the same target.
+pub(crate) fn is_same_target_equivocation<H: PartialEq, N: PartialEq>(
+	equivocation: &Equivocation<H, N>,
+) -> bool {
+	match equivocation {
+		Equivocation::Prevote(e) => e.first.0 == e.second.0,
+		Equivocation::Precommit(e) => e.first.0 == e.second.0,
 	}
 }

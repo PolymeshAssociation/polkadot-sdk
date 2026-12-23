@@ -149,6 +149,10 @@ macro_rules! impl_hybrid {
 				path: Iter,
 				_seed: Option<Seed>,
 			) -> Result<(Pair, Option<Seed>), DeriveError> {
+				let mut path = path.peekable();
+				if path.peek().is_none() {
+					return Ok((self.clone(), Some(self.seed)));
+				}
 				let mut acc = self.seed;
 				for j in path {
 					match j {

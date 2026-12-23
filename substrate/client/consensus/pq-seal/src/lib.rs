@@ -123,6 +123,9 @@ where
 		if !api.has_api::<dyn PqSealApi<B>>(at).map_err(api_error)? {
 			return Ok(());
 		}
+		if cfg!(feature = "pq-attack-unsealed") {
+			return Ok(());
+		}
 		let required = api.seal_required(at).map_err(api_error)?;
 		let pre = babe_pre_digest(header)?;
 		let unsealed = |reason: String| {
@@ -143,17 +146,19 @@ where
 			.keystore
 			.sign_with(KEY_TYPE, AuthorityId::CRYPTO_ID, public.as_ref(), &payload)
 			.map_err(|e| ConsensusError::CannotSign(e.to_string()))?;
-		let Some(mut signature) = signature else {
+		let Some(signature) = signature else {
 			return unsealed(format!("seal key {public:?} not in the keystore"));
 		};
+		// Well-formed but invalid: exercises the verifier's signature check, not just the "seal
+		// missing" path.
 		#[cfg(feature = "pq-attack")]
-		{
-			// Well-formed but invalid: exercises the verifier's signature check, not just the
-			// "seal missing" path.
+		let signature = {
+			let mut signature = signature;
 			if let Some(byte) = signature.last_mut() {
 				*byte ^= 1;
 			}
-		}
+			signature
+		};
 		header.digest_mut().push(DigestItem::Seal(ENGINE_ID, signature));
 		Ok(())
 	}

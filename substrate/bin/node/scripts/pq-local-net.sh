@@ -2,7 +2,8 @@
 # Runs the 4-validator `local` chain (Alice, Bob, Charlie, Dave) on this machine.
 #
 # Usage: substrate/bin/node/scripts/pq-local-net.sh [--bin PATH] [--chain SPEC] [--base-dir DIR] [--only NAMES]
-#                                [--no-pq-seal NAMES] [--classical --bin PATH] [-- EXTRA_NODE_ARGS...]
+#                                [--no-pq-seal NAMES] [--classical --bin PATH] [--prometheus]
+#                                [-- EXTRA_NODE_ARGS...]
 #   --bin         node binary (default: ./target/release/substrate-node)
 #   --chain       chain id or spec file (default: local)
 #   --base-dir    data, keys and logs (default: a new temp dir); the chain starts fresh unless
@@ -10,6 +11,7 @@
 #   --only        comma-separated subset to start, e.g. "alice,bob,charlie" (one validator down)
 #   --no-pq-seal  comma-separated validators started with every session key except the PQ seal key
 #   --classical   start without PQ keys (classical baseline binary)
+#   --prometheus  serve metrics on port 9615+i
 # Node i listens on p2p port 30340+i and RPC port 9950+i. Alice is the bootnode. Ctrl-C stops
 # every node this script started.
 set -euo pipefail
@@ -21,6 +23,7 @@ NO_PQ_SEAL=""
 BASE_DIR=""
 ONLY="alice,bob,charlie,dave"
 CLASSICAL=0
+PROMETHEUS=0
 EXTRA=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -30,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --chain) CHAIN="$2"; shift 2 ;;
     --no-pq-seal) NO_PQ_SEAL="$2"; shift 2 ;;
     --classical) CLASSICAL=1; shift ;;
+    --prometheus) PROMETHEUS=1; shift ;;
     --) shift; EXTRA=("$@"); break ;;
     *) echo "unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -63,9 +67,14 @@ for i in "${!NAMES[@]}"; do
     --port $((30340 + i))
     --rpc-port $((9950 + i))
     --rpc-cors all
-    --no-prometheus --no-telemetry --no-hardware-benchmarks --no-mdns
+    --no-telemetry --no-hardware-benchmarks --no-mdns
     --unsafe-force-node-key-generation
   )
+  if [[ "$PROMETHEUS" == 1 ]]; then
+    args+=(--prometheus-port $((9615 + i)))
+  else
+    args+=(--no-prometheus)
+  fi
   if [[ "$CLASSICAL" == 1 ]]; then
     suri="//${name^}"
     for kt in gran:ed25519 babe:sr25519 imon:sr25519 audi:sr25519 mixn:sr25519 beef:ecdsa; do

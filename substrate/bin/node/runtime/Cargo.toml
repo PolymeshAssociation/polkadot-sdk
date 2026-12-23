@@ -41,6 +41,9 @@ pallet-example-tasks = { workspace = true }
 polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
 primitive-types = { features = ["codec", "num-traits", "scale-info"], workspace = true }
 
+[dev-dependencies]
+finality-grandpa = { workspace = true, default-features = true, features = ["derive-codec"] }
+
 [build-dependencies]
 substrate-wasm-builder = { optional = true, workspace = true, default-features = true }
 

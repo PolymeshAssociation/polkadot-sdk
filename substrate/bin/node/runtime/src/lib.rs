@@ -127,7 +127,15 @@ use static_assertions::const_assert;
 #[cfg(any(feature = "std", test))]
 pub use frame_system::Call as SystemCall;
 #[cfg(any(feature = "std", test))]
+pub use pallet_babe::Call as BabeCall;
+#[cfg(any(feature = "std", test))]
 pub use pallet_balances::Call as BalancesCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_pq_seal::Call as PqSealCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_session::Call as SessionCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_staking::{Call as StakingCall, RewardDestination, ValidatorPrefs};
 #[cfg(any(feature = "std", test))]
 pub use pallet_sudo::Call as SudoCall;
 #[cfg(any(feature = "std", test))]
@@ -184,7 +192,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	// and set impl_version to 0. If only runtime
 	// implementation changes and behavior does not, then leave spec_version as
 	// is and increment impl_version.
-	spec_version: 268,
+	spec_version: 269,
 	impl_version: 0,
 	apis: RUNTIME_API_VERSIONS,
 	transaction_version: 2,
@@ -3009,12 +3017,77 @@ const IDENTITY_MIGRATION_KEY_LIMIT: u64 = u64::MAX;
 // All migrations executed on runtime upgrade as a nested tuple of types implementing
 // `OnRuntimeUpgrade`. Note: These are examples and do not need to be run directly
 // after the genesis block.
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+type PqSessionKeysMigration = pq_upgrade::AddPqSessionKeys;
+#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
+type PqSessionKeysMigration = ();
+
 type Migrations = (
 	pallet_nomination_pools::migration::versioned::V6ToV7<Runtime>,
 	pallet_alliance::migration::Migration<Runtime>,
 	pallet_contracts::Migration<Runtime>,
 	pallet_identity::migration::versioned::V0ToV1<Runtime, IDENTITY_MIGRATION_KEY_LIMIT>,
+	PqSessionKeysMigration,
 );
+
+/// Upgrade of a running classical chain to PQ session keys.
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+pub mod pq_upgrade {
+	use super::*;
+	use codec::DecodeAll;
+	use frame_support::{storage::unhashed, traits::OnRuntimeUpgrade};
+	use sp_core::crypto::ByteArray;
+
+	impl_opaque_keys! {
+		/// `SessionKeys` before the PQ upgrade: sr25519 ImOnline key, no seal key.
+		pub struct ClassicalSessionKeys {
+			pub grandpa: Grandpa,
+			pub babe: Babe,
+			pub im_online: pallet_im_online::sr25519::AuthorityId,
+			pub authority_discovery: AuthorityDiscovery,
+			pub mixnet: Mixnet,
+			pub beefy: Beefy,
+		}
+	}
+
+	/// A key no one holds, unique per validator and key type:
+	/// `blake2_256(b"pq-upgrade-placeholder" || tag || who)` followed by zeros.
+	pub fn placeholder<P: ByteArray>(who: &AccountId, tag: &[u8; 4]) -> P {
+		let mut raw = vec![0u8; P::LEN];
+		raw[..32].copy_from_slice(
+			&(b"pq-upgrade-placeholder", tag, who).using_encoded(sp_core::hashing::blake2_256),
+		);
+		P::from_slice(&raw).expect("`raw` has length `P::LEN`")
+	}
+
+	/// Translates `NextKeys` and `QueuedKeys` from [`ClassicalSessionKeys`], filling the ImOnline
+	/// and seal keys with [`placeholder`]s until each validator calls `set_keys`, and clears the
+	/// sr25519 `ImOnline::Keys`. Does nothing when `QueuedKeys` already decodes as `SessionKeys`.
+	pub struct AddPqSessionKeys;
+
+	impl OnRuntimeUpgrade for AddPqSessionKeys {
+		fn on_runtime_upgrade() -> Weight {
+			let queued = unhashed::get_raw(&pallet_session::QueuedKeys::<Runtime>::hashed_key());
+			let classical = queued.is_some_and(|raw| {
+				<Vec<(AccountId, SessionKeys)>>::decode_all(&mut &raw[..]).is_err()
+			});
+			if !classical {
+				return <Runtime as frame_system::Config>::DbWeight::get().reads(1);
+			}
+			Session::upgrade_keys::<ClassicalSessionKeys, _>(|who, old| SessionKeys {
+				grandpa: old.grandpa,
+				babe: old.babe,
+				im_online: placeholder(&who, b"imon"),
+				authority_discovery: old.authority_discovery,
+				mixnet: old.mixnet,
+				beefy: old.beefy,
+				pq_seal: placeholder(&who, b"pqsl"),
+			});
+			pallet_im_online::Keys::<Runtime>::kill();
+			RuntimeBlockWeights::get().max_block
+		}
+	}
+}
 
 type EventRecord = frame_system::EventRecord<
 	<Runtime as frame_system::Config>::RuntimeEvent,
@@ -4046,6 +4119,9 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 );
 
 #[cfg(test)]
+mod pq_tests;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use frame_system::offchain::CreateSignedTransaction;
@@ -4059,6 +4135,46 @@ mod tests {
 		}
 
 		is_submit_signed_transaction::<Runtime>();
+	}
+
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+	#[test]
+	fn pq_upgrade_translates_classical_session_keys() {
+		use frame_support::{storage::unhashed, traits::OnRuntimeUpgrade};
+		use pq_upgrade::{placeholder, AddPqSessionKeys, ClassicalSessionKeys};
+		use sp_core::crypto::ByteArray;
+
+		sp_io::TestExternalities::default().execute_with(|| {
+			let who = AccountId::from([1u8; 32]);
+			let key = |b: u8, len: usize| vec![b; len];
+			let old = ClassicalSessionKeys {
+				grandpa: ByteArray::from_slice(&key(2, 32)).unwrap(),
+				babe: ByteArray::from_slice(&key(3, 32)).unwrap(),
+				im_online: ByteArray::from_slice(&key(4, 32)).unwrap(),
+				authority_discovery: ByteArray::from_slice(&key(5, 32)).unwrap(),
+				mixnet: ByteArray::from_slice(&key(6, 32)).unwrap(),
+				beefy: ByteArray::from_slice(&key(7, 33)).unwrap(),
+			};
+			unhashed::put(
+				&pallet_session::QueuedKeys::<Runtime>::hashed_key(),
+				&vec![(who.clone(), old.clone())],
+			);
+			unhashed::put(&pallet_session::NextKeys::<Runtime>::hashed_key_for(&who), &old);
+
+			AddPqSessionKeys::on_runtime_upgrade();
+
+			let queued = pallet_session::QueuedKeys::<Runtime>::get();
+			let next = pallet_session::NextKeys::<Runtime>::get(&who).unwrap();
+			assert_eq!(queued, vec![(who.clone(), next.clone())]);
+			assert_eq!(next.babe, old.babe);
+			assert_eq!(next.grandpa, old.grandpa);
+			assert_eq!(next.beefy, old.beefy);
+			assert_eq!(next.im_online, placeholder(&who, b"imon"));
+			assert_eq!(next.pq_seal, placeholder(&who, b"pqsl"));
+
+			AddPqSessionKeys::on_runtime_upgrade();
+			assert_eq!(pallet_session::NextKeys::<Runtime>::get(&who), Some(next));
+		});
 	}
 
 	#[test]
