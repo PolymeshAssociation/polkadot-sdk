@@ -428,6 +428,7 @@ impl pallet_balances::Config for Runtime {
 	type RuntimeHoldReason = RuntimeHoldReason;
 	type RuntimeFreezeReason = RuntimeFreezeReason;
 	type DoneSlashHandler = ();
+	type Memo = ();
 }
 
 impl pallet_utility::Config for Runtime {

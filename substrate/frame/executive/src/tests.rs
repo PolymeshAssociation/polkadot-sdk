@@ -451,6 +451,7 @@ impl pallet_transaction_payment::Config for Runtime {
 	type LengthToFee = ConstantMultiplier<Balance, TransactionByteFee>;
 	type FeeMultiplierUpdate = ();
 	type WeightInfo = MockTxPaymentWeights;
+	type ChargeFees = ();
 }
 
 impl custom::Config for Runtime {}

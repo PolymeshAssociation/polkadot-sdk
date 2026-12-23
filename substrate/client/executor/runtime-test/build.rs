@@ -28,6 +28,19 @@ fn main() {
 			.build();
 	}
 
+	// and building with the runtime-side chunk allocator, for allocator benchmarks
+	#[cfg(feature = "std")]
+	{
+		substrate_wasm_builder::WasmBuilder::new()
+			.with_current_project()
+			.export_heap_base()
+			.import_memory()
+			.set_file_name("wasm_binary_chunk_allocator.rs")
+			.enable_feature("chunk-allocator")
+			.disable_runtime_version_section_check()
+			.build();
+	}
+
 	// and building with tracing activated
 	#[cfg(feature = "std")]
 	{
