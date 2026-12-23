@@ -107,6 +107,16 @@ use sp_core::{
 	LogLevelFilter, OpaquePeerId, RuntimeInterfaceLogLevel, H256,
 };
 
+#[cfg(feature = "fn-dsa-1024")]
+use sp_core::fn_dsa1024;
+#[cfg(feature = "fn-dsa-512")]
+use sp_core::fn_dsa512;
+#[cfg(feature = "ml-dsa-44")]
+use sp_core::ml_dsa44;
+#[cfg(feature = "ml-dsa-65")]
+use sp_core::ml_dsa65;
+#[cfg(feature = "ml-dsa-87")]
+use sp_core::ml_dsa87;
 #[cfg(feature = "bls-experimental")]
 use sp_core::{bls381, ecdsa_bls381};
 
@@ -947,6 +957,311 @@ pub trait Crypto {
 		} else {
 			ed25519::Pair::verify(sig, msg, pub_key)
 		}
+	}
+
+	/// Verify a `ML-DSA-44` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_verify(
+		sig: PassPointerAndRead<&ml_dsa44::Signature, 2420>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ml_dsa44::Public, 1312>,
+	) -> bool {
+		ml_dsa44::verify(sig, msg, pub_key)
+	}
+
+	/// Verify a `ML-DSA-65` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_verify(
+		sig: PassPointerAndRead<&ml_dsa65::Signature, 3309>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ml_dsa65::Public, 1952>,
+	) -> bool {
+		ml_dsa65::verify(sig, msg, pub_key)
+	}
+
+	/// Verify a `ML-DSA-87` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_verify(
+		sig: PassPointerAndRead<&ml_dsa87::Signature, 4627>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ml_dsa87::Public, 2592>,
+	) -> bool {
+		ml_dsa87::verify(sig, msg, pub_key)
+	}
+
+	/// Verify a `FN-DSA-512` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_verify(
+		sig: PassPointerAndRead<&fn_dsa512::Signature, 666>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&fn_dsa512::Public, 897>,
+	) -> bool {
+		fn_dsa512::verify(sig, msg, pub_key)
+	}
+
+	/// Verify a `FN-DSA-1024` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_verify(
+		sig: PassPointerAndRead<&fn_dsa1024::Signature, 1280>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&fn_dsa1024::Public, 1793>,
+	) -> bool {
+		fn_dsa1024::verify(sig, msg, pub_key)
+	}
+
+	/// Returns all `ML-DSA-44` public keys for the given key id from the keystore.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<ml_dsa44::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa44_public_keys(id)
+	}
+
+	/// Generate an `ML-DSA-44` key for the given key type using an optional `seed` and store it in
+	/// the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<ml_dsa44::Public, 1312> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa44_generate_new(id, seed)
+			.expect("`ml_dsa44_generate` failed")
+	}
+
+	/// Sign the given `msg` (empty context) with the `ML-DSA-44` key that corresponds to the given
+	/// public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&ml_dsa44::Public, 1312>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<ml_dsa44::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa44_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Returns all `ML-DSA-65` public keys for the given key id from the keystore.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<ml_dsa65::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa65_public_keys(id)
+	}
+
+	/// Generate an `ML-DSA-65` key for the given key type using an optional `seed` and store it in
+	/// the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<ml_dsa65::Public, 1952> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa65_generate_new(id, seed)
+			.expect("`ml_dsa65_generate` failed")
+	}
+
+	/// Sign the given `msg` (empty context) with the `ML-DSA-65` key that corresponds to the given
+	/// public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&ml_dsa65::Public, 1952>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<ml_dsa65::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa65_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Returns all `ML-DSA-87` public keys for the given key id from the keystore.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<ml_dsa87::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa87_public_keys(id)
+	}
+
+	/// Generate an `ML-DSA-87` key for the given key type using an optional `seed` and store it in
+	/// the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<ml_dsa87::Public, 2592> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa87_generate_new(id, seed)
+			.expect("`ml_dsa87_generate` failed")
+	}
+
+	/// Sign the given `msg` (empty context) with the `ML-DSA-87` key that corresponds to the given
+	/// public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&ml_dsa87::Public, 2592>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<ml_dsa87::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.ml_dsa87_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Returns all `FN-DSA-512` public keys for the given key id from the keystore.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<fn_dsa512::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.fn_dsa512_public_keys(id)
+	}
+
+	/// Generate an `FN-DSA-512` key for the given key type using an optional `seed` and store it in
+	/// the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<fn_dsa512::Public, 897> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.fn_dsa512_generate_new(id, seed)
+			.expect("`fn_dsa512_generate` failed")
+	}
+
+	/// Sign the given `msg` (empty context) with the `FN-DSA-512` key that corresponds to the given
+	/// public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&fn_dsa512::Public, 897>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<fn_dsa512::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.fn_dsa512_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Returns all `FN-DSA-1024` public keys for the given key id from the keystore.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<fn_dsa1024::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.fn_dsa1024_public_keys(id)
+	}
+
+	/// Generate an `FN-DSA-1024` key for the given key type using an optional `seed` and store it
+	/// in the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<fn_dsa1024::Public, 1793> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.fn_dsa1024_generate_new(id, seed)
+			.expect("`fn_dsa1024_generate` failed")
+	}
+
+	/// Sign the given `msg` (empty context) with the `FN-DSA-1024` key that corresponds to the
+	/// given public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&fn_dsa1024::Public, 1793>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<fn_dsa1024::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.fn_dsa1024_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
 	}
 
 	/// Register a `ed25519` signature for batch verification.
@@ -2114,6 +2429,101 @@ mod tests {
 
 	fn zero_ed_sig() -> ed25519::Signature {
 		ed25519::Signature::from_raw([0u8; 64])
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::ml_dsa44_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::ml_dsa44_public_keys(id), vec![public]);
+			let sig = crypto::ml_dsa44_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::ml_dsa44_verify(&sig, b"msg", &public));
+			assert!(!crypto::ml_dsa44_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::ml_dsa44_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::ml_dsa65_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::ml_dsa65_public_keys(id), vec![public]);
+			let sig = crypto::ml_dsa65_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::ml_dsa65_verify(&sig, b"msg", &public));
+			assert!(!crypto::ml_dsa65_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::ml_dsa65_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::ml_dsa87_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::ml_dsa87_public_keys(id), vec![public]);
+			let sig = crypto::ml_dsa87_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::ml_dsa87_verify(&sig, b"msg", &public));
+			assert!(!crypto::ml_dsa87_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::ml_dsa87_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::fn_dsa512_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::fn_dsa512_public_keys(id), vec![public]);
+			let sig = crypto::fn_dsa512_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::fn_dsa512_verify(&sig, b"msg", &public));
+			assert!(!crypto::fn_dsa512_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::fn_dsa512_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::fn_dsa1024_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::fn_dsa1024_public_keys(id), vec![public]);
+			let sig = crypto::fn_dsa1024_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::fn_dsa1024_verify(&sig, b"msg", &public));
+			assert!(!crypto::fn_dsa1024_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::fn_dsa1024_verify(&bad, b"msg", &public));
+		});
 	}
 
 	#[test]

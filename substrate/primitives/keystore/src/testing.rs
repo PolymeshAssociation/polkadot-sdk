@@ -21,6 +21,16 @@ use crate::{Error, Keystore, KeystorePtr};
 
 #[cfg(feature = "bandersnatch-experimental")]
 use sp_core::bandersnatch;
+#[cfg(feature = "fn-dsa-1024")]
+use sp_core::fn_dsa1024;
+#[cfg(feature = "fn-dsa-512")]
+use sp_core::fn_dsa512;
+#[cfg(feature = "ml-dsa-44")]
+use sp_core::ml_dsa44;
+#[cfg(feature = "ml-dsa-65")]
+use sp_core::ml_dsa65;
+#[cfg(feature = "ml-dsa-87")]
+use sp_core::ml_dsa87;
 #[cfg(feature = "bls-experimental")]
 use sp_core::{
 	bls381, ecdsa_bls381, proof_of_possession::ProofOfPossessionGenerator, KeccakHasher,
@@ -292,6 +302,126 @@ impl Keystore for MemoryKeystore {
 		self.vrf_pre_output::<bandersnatch::Pair>(key_type, public, input)
 	}
 
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa44::Public> {
+		self.public_keys::<ml_dsa44::Pair>(key_type)
+	}
+
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa44::Public, Error> {
+		self.generate_new::<ml_dsa44::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa44::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa44::Signature>, Error> {
+		self.sign::<ml_dsa44::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa65::Public> {
+		self.public_keys::<ml_dsa65::Pair>(key_type)
+	}
+
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa65::Public, Error> {
+		self.generate_new::<ml_dsa65::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa65::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa65::Signature>, Error> {
+		self.sign::<ml_dsa65::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa87::Public> {
+		self.public_keys::<ml_dsa87::Pair>(key_type)
+	}
+
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa87::Public, Error> {
+		self.generate_new::<ml_dsa87::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa87::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa87::Signature>, Error> {
+		self.sign::<ml_dsa87::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa512::Public> {
+		self.public_keys::<fn_dsa512::Pair>(key_type)
+	}
+
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<fn_dsa512::Public, Error> {
+		self.generate_new::<fn_dsa512::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &fn_dsa512::Public,
+		msg: &[u8],
+	) -> Result<Option<fn_dsa512::Signature>, Error> {
+		self.sign::<fn_dsa512::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa1024::Public> {
+		self.public_keys::<fn_dsa1024::Pair>(key_type)
+	}
+
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<fn_dsa1024::Public, Error> {
+		self.generate_new::<fn_dsa1024::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &fn_dsa1024::Public,
+		msg: &[u8],
+	) -> Result<Option<fn_dsa1024::Signature>, Error> {
+		self.sign::<fn_dsa1024::Pair>(key_type, public, msg)
+	}
+
 	#[cfg(feature = "bls-experimental")]
 	fn bls381_public_keys(&self, key_type: KeyTypeId) -> Vec<bls381::Public> {
 		self.public_keys::<bls381::Pair>(key_type)
@@ -419,6 +549,126 @@ mod tests {
 		sr25519,
 		testing::{ECDSA, ED25519, SR25519},
 	};
+
+	#[test]
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.ml_dsa44_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, ml_dsa44::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.ml_dsa44_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.ml_dsa44_public_keys(ED25519).len(), 2);
+		assert!(store.ml_dsa44_public_keys(ED25519).contains(&random));
+
+		let sig = store.ml_dsa44_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(ml_dsa44::Pair::verify(&sig, b"msg", &public));
+		assert!(store.ml_dsa44_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, ml_dsa44::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig = <ml_dsa44::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(ml_dsa44::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = ml_dsa44::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.ml_dsa65_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, ml_dsa65::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.ml_dsa65_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.ml_dsa65_public_keys(ED25519).len(), 2);
+		assert!(store.ml_dsa65_public_keys(ED25519).contains(&random));
+
+		let sig = store.ml_dsa65_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(ml_dsa65::Pair::verify(&sig, b"msg", &public));
+		assert!(store.ml_dsa65_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, ml_dsa65::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig = <ml_dsa65::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(ml_dsa65::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = ml_dsa65::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.ml_dsa87_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, ml_dsa87::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.ml_dsa87_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.ml_dsa87_public_keys(ED25519).len(), 2);
+		assert!(store.ml_dsa87_public_keys(ED25519).contains(&random));
+
+		let sig = store.ml_dsa87_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(ml_dsa87::Pair::verify(&sig, b"msg", &public));
+		assert!(store.ml_dsa87_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, ml_dsa87::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig = <ml_dsa87::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(ml_dsa87::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = ml_dsa87::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.fn_dsa512_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, fn_dsa512::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.fn_dsa512_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.fn_dsa512_public_keys(ED25519).len(), 2);
+		assert!(store.fn_dsa512_public_keys(ED25519).contains(&random));
+
+		let sig = store.fn_dsa512_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(fn_dsa512::Pair::verify(&sig, b"msg", &public));
+		assert!(store.fn_dsa512_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, fn_dsa512::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig = <fn_dsa512::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(fn_dsa512::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = fn_dsa512::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.fn_dsa1024_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, fn_dsa1024::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.fn_dsa1024_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.fn_dsa1024_public_keys(ED25519).len(), 2);
+		assert!(store.fn_dsa1024_public_keys(ED25519).contains(&random));
+
+		let sig = store.fn_dsa1024_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(fn_dsa1024::Pair::verify(&sig, b"msg", &public));
+		assert!(store.fn_dsa1024_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, fn_dsa1024::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig = <fn_dsa1024::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(fn_dsa1024::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = fn_dsa1024::CRYPTO_ID;
+	}
 
 	#[test]
 	fn store_key_and_extract() {

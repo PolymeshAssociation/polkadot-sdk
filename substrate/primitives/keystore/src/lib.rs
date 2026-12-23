@@ -26,6 +26,16 @@ pub mod testing;
 
 #[cfg(feature = "bandersnatch-experimental")]
 use sp_core::bandersnatch;
+#[cfg(feature = "fn-dsa-1024")]
+use sp_core::fn_dsa1024;
+#[cfg(feature = "fn-dsa-512")]
+use sp_core::fn_dsa512;
+#[cfg(feature = "ml-dsa-44")]
+use sp_core::ml_dsa44;
+#[cfg(feature = "ml-dsa-65")]
+use sp_core::ml_dsa65;
+#[cfg(feature = "ml-dsa-87")]
+use sp_core::ml_dsa87;
 #[cfg(feature = "bls-experimental")]
 use sp_core::{bls381, ecdsa_bls381};
 use sp_core::{
@@ -276,6 +286,141 @@ pub trait Keystore: Send + Sync {
 		prover: &bandersnatch::ring_vrf::RingProver,
 	) -> Result<Option<bandersnatch::ring_vrf::RingVrfSignature>, Error>;
 
+	/// Returns all `ML-DSA-44` public keys for the given key type.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa44::Public>;
+
+	/// Generate a new `ML-DSA-44` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa44::Public, Error>;
+
+	/// Generate an `ML-DSA-44` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa44::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa44::Signature>, Error>;
+
+	/// Returns all `ML-DSA-65` public keys for the given key type.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa65::Public>;
+
+	/// Generate a new `ML-DSA-65` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa65::Public, Error>;
+
+	/// Generate an `ML-DSA-65` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa65::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa65::Signature>, Error>;
+
+	/// Returns all `ML-DSA-87` public keys for the given key type.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa87::Public>;
+
+	/// Generate a new `ML-DSA-87` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa87::Public, Error>;
+
+	/// Generate an `ML-DSA-87` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa87::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa87::Signature>, Error>;
+
+	/// Returns all `FN-DSA-512` public keys for the given key type.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa512::Public>;
+
+	/// Generate a new `FN-DSA-512` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<fn_dsa512::Public, Error>;
+
+	/// Generate an `FN-DSA-512` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &fn_dsa512::Public,
+		msg: &[u8],
+	) -> Result<Option<fn_dsa512::Signature>, Error>;
+
+	/// Returns all `FN-DSA-1024` public keys for the given key type.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa1024::Public>;
+
+	/// Generate a new `FN-DSA-1024` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<fn_dsa1024::Public, Error>;
+
+	/// Generate an `FN-DSA-1024` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &fn_dsa1024::Public,
+		msg: &[u8],
+	) -> Result<Option<fn_dsa1024::Signature>, Error>;
+
 	/// Returns all bls12-381 public keys for the given key type.
 	#[cfg(feature = "bls-experimental")]
 	fn bls381_public_keys(&self, id: KeyTypeId) -> Vec<bls381::Public>;
@@ -446,6 +591,36 @@ pub trait Keystore: Send + Sync {
 					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
 				self.ecdsa_bls381_sign(id, &public, msg)?.map(|s| s.encode())
 			},
+			#[cfg(feature = "ml-dsa-44")]
+			ml_dsa44::CRYPTO_ID => {
+				let public = ml_dsa44::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.ml_dsa44_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "ml-dsa-65")]
+			ml_dsa65::CRYPTO_ID => {
+				let public = ml_dsa65::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.ml_dsa65_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "ml-dsa-87")]
+			ml_dsa87::CRYPTO_ID => {
+				let public = ml_dsa87::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.ml_dsa87_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "fn-dsa-512")]
+			fn_dsa512::CRYPTO_ID => {
+				let public = fn_dsa512::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.fn_dsa512_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "fn-dsa-1024")]
+			fn_dsa1024::CRYPTO_ID => {
+				let public = fn_dsa1024::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.fn_dsa1024_sign(id, &public, msg)?.map(|s| s.encode())
+			},
 			_ => return Err(Error::KeyNotSupported(id)),
 		};
 		Ok(signature)
@@ -453,6 +628,126 @@ pub trait Keystore: Send + Sync {
 }
 
 impl<T: Keystore + ?Sized> Keystore for Arc<T> {
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa44::Public> {
+		(**self).ml_dsa44_public_keys(key_type)
+	}
+
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa44::Public, Error> {
+		(**self).ml_dsa44_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "ml-dsa-44")]
+	fn ml_dsa44_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa44::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa44::Signature>, Error> {
+		(**self).ml_dsa44_sign(key_type, public, msg)
+	}
+
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa65::Public> {
+		(**self).ml_dsa65_public_keys(key_type)
+	}
+
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa65::Public, Error> {
+		(**self).ml_dsa65_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "ml-dsa-65")]
+	fn ml_dsa65_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa65::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa65::Signature>, Error> {
+		(**self).ml_dsa65_sign(key_type, public, msg)
+	}
+
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_public_keys(&self, key_type: KeyTypeId) -> Vec<ml_dsa87::Public> {
+		(**self).ml_dsa87_public_keys(key_type)
+	}
+
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<ml_dsa87::Public, Error> {
+		(**self).ml_dsa87_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &ml_dsa87::Public,
+		msg: &[u8],
+	) -> Result<Option<ml_dsa87::Signature>, Error> {
+		(**self).ml_dsa87_sign(key_type, public, msg)
+	}
+
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa512::Public> {
+		(**self).fn_dsa512_public_keys(key_type)
+	}
+
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<fn_dsa512::Public, Error> {
+		(**self).fn_dsa512_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "fn-dsa-512")]
+	fn fn_dsa512_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &fn_dsa512::Public,
+		msg: &[u8],
+	) -> Result<Option<fn_dsa512::Signature>, Error> {
+		(**self).fn_dsa512_sign(key_type, public, msg)
+	}
+
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa1024::Public> {
+		(**self).fn_dsa1024_public_keys(key_type)
+	}
+
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<fn_dsa1024::Public, Error> {
+		(**self).fn_dsa1024_generate_new(key_type, seed)
+	}
+
+	#[cfg(feature = "fn-dsa-1024")]
+	fn fn_dsa1024_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &fn_dsa1024::Public,
+		msg: &[u8],
+	) -> Result<Option<fn_dsa1024::Signature>, Error> {
+		(**self).fn_dsa1024_sign(key_type, public, msg)
+	}
+
 	fn sr25519_public_keys(&self, key_type: KeyTypeId) -> Vec<sr25519::Public> {
 		(**self).sr25519_public_keys(key_type)
 	}
@@ -722,3 +1017,13 @@ sp_core::generate_feature_enabled_macro!(
 	feature = "bls-experimental",
 	$
 );
+
+sp_core::generate_feature_enabled_macro!(ml_dsa44_enabled, feature = "ml-dsa-44", $);
+
+sp_core::generate_feature_enabled_macro!(ml_dsa65_enabled, feature = "ml-dsa-65", $);
+
+sp_core::generate_feature_enabled_macro!(ml_dsa87_enabled, feature = "ml-dsa-87", $);
+
+sp_core::generate_feature_enabled_macro!(fn_dsa512_enabled, feature = "fn-dsa-512", $);
+
+sp_core::generate_feature_enabled_macro!(fn_dsa1024_enabled, feature = "fn-dsa-1024", $);

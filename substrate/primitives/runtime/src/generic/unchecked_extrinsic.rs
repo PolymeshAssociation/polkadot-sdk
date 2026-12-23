@@ -496,19 +496,34 @@ where
 					CallAndMaybeEncoded { encoded: self.encoded_call, call: self.function },
 					tx_ext,
 				)?;
-				if !raw_payload.using_encoded(|payload| signature.verify(payload, &signed)) {
+				let mut key_read = false;
+				if !raw_payload.using_encoded(|payload| {
+					signature.verify_with_account_keys(payload, &signed, |who| {
+						key_read = true;
+						lookup.account_key(who)
+					})
+				}) {
 					return Err(InvalidTransaction::BadProof.into());
 				}
+				let mut extra_signature_weight = Weight::zero();
+				signature.extra_verify_schemes(|scheme| {
+					extra_signature_weight.saturating_accrue(lookup.extra_verify_weight(scheme))
+				});
+				if key_read {
+					extra_signature_weight.saturating_accrue(lookup.account_key_weight());
+				}
 				let (function, tx_ext, _) = raw_payload.deconstruct();
-				CheckedExtrinsic { format: ExtrinsicFormat::Signed(signed, tx_ext), function }
+				CheckedExtrinsic {
+					format: ExtrinsicFormat::Signed(signed, tx_ext),
+					function,
+					extra_signature_weight,
+				}
 			},
-			Preamble::General(extension_version, tx_ext) => CheckedExtrinsic {
-				format: ExtrinsicFormat::General(extension_version, tx_ext),
-				function: self.function,
-			},
-			Preamble::Bare(_) => {
-				CheckedExtrinsic { format: ExtrinsicFormat::Bare, function: self.function }
-			},
+			Preamble::General(extension_version, tx_ext) => CheckedExtrinsic::new(
+				ExtrinsicFormat::General(extension_version, tx_ext),
+				self.function,
+			),
+			Preamble::Bare(_) => CheckedExtrinsic::new(ExtrinsicFormat::Bare, self.function),
 		})
 	}
 
@@ -520,18 +535,13 @@ where
 		Ok(match self.preamble {
 			Preamble::Signed(signed, _, tx_ext) => {
 				let signed = lookup.lookup(signed)?;
-				CheckedExtrinsic {
-					format: ExtrinsicFormat::Signed(signed, tx_ext),
-					function: self.function,
-				}
+				CheckedExtrinsic::new(ExtrinsicFormat::Signed(signed, tx_ext), self.function)
 			},
-			Preamble::General(extension_version, tx_ext) => CheckedExtrinsic {
-				format: ExtrinsicFormat::General(extension_version, tx_ext),
-				function: self.function,
-			},
-			Preamble::Bare(_) => {
-				CheckedExtrinsic { format: ExtrinsicFormat::Bare, function: self.function }
-			},
+			Preamble::General(extension_version, tx_ext) => CheckedExtrinsic::new(
+				ExtrinsicFormat::General(extension_version, tx_ext),
+				self.function,
+			),
+			Preamble::Bare(_) => CheckedExtrinsic::new(ExtrinsicFormat::Bare, self.function),
 		})
 	}
 }
@@ -1040,7 +1050,7 @@ mod tests {
 		assert!(ux.is_inherent());
 		assert_eq!(
 			<Ex as Checkable<TestContext>>::check(ux, &Default::default()),
-			Ok(CEx { format: ExtrinsicFormat::Bare, function: vec![0u8; 0].into() }),
+			Ok(CEx::new(ExtrinsicFormat::Bare, vec![0u8; 0].into())),
 		);
 	}
 
@@ -1065,10 +1075,7 @@ mod tests {
 		assert!(!ux.is_inherent());
 		assert_eq!(
 			<Ex as Checkable<TestContext>>::check(ux, &Default::default()),
-			Ok(CEx {
-				format: ExtrinsicFormat::General(0, DummyExtension),
-				function: vec![0u8; 0].into()
-			}),
+			Ok(CEx::new(ExtrinsicFormat::General(0, DummyExtension), vec![0u8; 0].into())),
 		);
 	}
 
@@ -1088,10 +1095,10 @@ mod tests {
 		assert!(!ux.is_inherent());
 		assert_eq!(
 			<Ex as Checkable<TestContext>>::check(ux, &Default::default()),
-			Ok(CEx {
-				format: ExtrinsicFormat::Signed(TEST_ACCOUNT, DummyExtension),
-				function: Call::Raw(vec![0u8; 0]).into()
-			}),
+			Ok(CEx::new(
+				ExtrinsicFormat::Signed(TEST_ACCOUNT, DummyExtension),
+				Call::Raw(vec![0u8; 0]).into()
+			)),
 		);
 	}
 

@@ -163,6 +163,8 @@ pub mod offchain;
 mod extensions;
 #[cfg(feature = "std")]
 pub mod mocking;
+#[cfg(all(test, feature = "ml-dsa-65"))]
+mod pq_tests;
 #[cfg(test)]
 mod tests;
 pub mod weights;
@@ -341,6 +343,7 @@ pub mod pallet {
 			type OnKilledAccount = ();
 			type SystemWeightInfo = ();
 			type ExtensionsWeightInfo = ();
+			type AccountKeyConsideration = ();
 			type SS58Prefix = ();
 			type Version = ();
 			type BlockWeights = ();
@@ -415,6 +418,7 @@ pub mod pallet {
 
 			/// Weight information for the extensions of this pallet.
 			type ExtensionsWeightInfo = ();
+			type AccountKeyConsideration = ();
 
 			/// This is used as an identifier of the chain.
 			type SS58Prefix = ();
@@ -682,6 +686,16 @@ pub mod pallet {
 		///
 		/// See `frame_executive::block_flowchart` for a in-depth explanation when it runs.
 		type PostTransactions: PostTransactions;
+
+		/// The deposit for a registered account key ([`AccountKeys`]), sized by the encoded key.
+		///
+		/// It is held from the account for as long as the key is registered (keys can't be
+		/// removed yet, so for good). `()` for no deposit. Only used with the `pq` features.
+		#[pallet::no_default_bounds]
+		type AccountKeyConsideration: frame_support::traits::Consideration<
+			Self::AccountId,
+			frame_support::traits::Footprint,
+		>;
 	}
 
 	#[pallet::pallet]
@@ -902,6 +916,63 @@ pub mod pallet {
 				pays_fee: Pays::No,
 			})
 		}
+
+		/// Upgrade the signer's classical account to a post-quantum `key`: a single PQ key, or a
+		/// hybrid key whose classical half is the account's own key.
+		///
+		/// The account keeps its id. From now on only `key` can sign for it: classical signatures
+		/// are rejected (see [`AccountKeys`]). The upgrade is one-way.
+		///
+		/// - The origin is the classical account; its signature on this transaction is its consent.
+		/// - `proof` is a signature by the key's PQ half over
+		///   [`PqMultiSigner::upgrade_message`](sp_runtime::pq::PqMultiSigner::upgrade_message) for
+		///   this account (proof of possession).
+		/// - Native PQ accounts register their key with [`Pallet::register_account_key`] instead;
+		///   Ethereum-derived accounts can't be upgraded.
+		#[cfg(feature = "pq")]
+		#[pallet::call_index(12)]
+		#[pallet::weight(T::SystemWeightInfo::upgrade_account_key())]
+		pub fn upgrade_account_key(
+			origin: OriginFor<T>,
+			key: sp_runtime::pq::PqMultiSigner,
+			proof: sp_runtime::pq::PqSignature,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let id = Self::pq_account_id32(&who)?;
+			ensure!(!AccountKeys::<T>::contains_key(&who), Error::<T>::AccountKeyAlreadyRegistered);
+			ensure!(key.can_upgrade(&id), Error::<T>::AccountKeyNotUpgradable);
+			ensure!(!key.is_degenerate(), Error::<T>::DegenerateAccountKey);
+			ensure!(key.verify_upgrade_proof(&id, &proof), Error::<T>::InvalidAccountKeyProof);
+			Self::insert_account_key(&who, key.clone())?;
+			let key_hash = key.key_hash();
+			Self::deposit_event(Event::AccountKeyUpgraded { account: who, key_hash });
+			Ok(())
+		}
+
+		/// Register the public key of the signer's native PQ account, so its transactions don't
+		/// have to include the key.
+		///
+		/// The origin is the native account (its id is derived from `key`); its signature on
+		/// this transaction, with the key included, is the proof of possession.
+		#[cfg(feature = "pq")]
+		#[pallet::call_index(13)]
+		#[pallet::weight(T::SystemWeightInfo::register_account_key())]
+		pub fn register_account_key(
+			origin: OriginFor<T>,
+			key: sp_runtime::pq::PqMultiSigner,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let id = Self::pq_account_id32(&who)?;
+			ensure!(sp_runtime::pq::is_pq_account_id(&id), Error::<T>::NotNativePqAccount);
+			ensure!(!AccountKeys::<T>::contains_key(&who), Error::<T>::AccountKeyAlreadyRegistered);
+			let single = key.single_pq_key().ok_or(Error::<T>::AccountKeyNotForAccount)?;
+			ensure!(single.account_id() == id, Error::<T>::AccountKeyNotForAccount);
+			ensure!(!key.is_degenerate(), Error::<T>::DegenerateAccountKey);
+			Self::insert_account_key(&who, key.clone())?;
+			let key_hash = key.key_hash();
+			Self::deposit_event(Event::AccountKeyRegistered { account: who, key_hash });
+			Ok(())
+		}
 	}
 
 	/// Event for the System pallet.
@@ -932,6 +1003,13 @@ pub mod pallet {
 		UpgradeAuthorized { code_hash: T::Hash, check_version: bool },
 		/// An invalid authorized upgrade was rejected while trying to apply it.
 		RejectedInvalidAuthorizedUpgrade { code_hash: T::Hash, error: DispatchError },
+		#[cfg(feature = "pq")]
+		/// A classical account was upgraded to a post-quantum key (`blake2_256` of the
+		/// SCALE-encoded key).
+		AccountKeyUpgraded { account: T::AccountId, key_hash: [u8; 32] },
+		#[cfg(feature = "pq")]
+		/// A native post-quantum account registered its key.
+		AccountKeyRegistered { account: T::AccountId, key_hash: [u8; 32] },
 	}
 
 	/// Error for the System pallet
@@ -965,6 +1043,28 @@ pub mod pallet {
 		NothingAuthorized,
 		/// The submitted code is not authorized.
 		Unauthorized,
+		#[cfg(feature = "pq")]
+		/// Account keys need 32-byte account ids (`AccountId32`).
+		AccountIdNotSupported,
+		#[cfg(feature = "pq")]
+		/// The account already has a registered key; upgrades are one-way.
+		AccountKeyAlreadyRegistered,
+		#[cfg(feature = "pq")]
+		/// The key can't upgrade this account: a classical key, a hybrid key whose classical half
+		/// is another account's, or a native PQ or Ethereum-derived account.
+		AccountKeyNotUpgradable,
+		#[cfg(feature = "pq")]
+		/// The key belongs to a known family of keys anyone can sign for.
+		DegenerateAccountKey,
+		#[cfg(feature = "pq")]
+		/// The proof of possession of the key's PQ half is invalid.
+		InvalidAccountKeyProof,
+		#[cfg(feature = "pq")]
+		/// The signer is not a native post-quantum account.
+		NotNativePqAccount,
+		#[cfg(feature = "pq")]
+		/// The key is not the native account's key.
+		AccountKeyNotForAccount,
 	}
 
 	/// Exposed trait-generic origin type.
@@ -1096,6 +1196,25 @@ pub mod pallet {
 	pub(super) type ExecutionPhase<T: Config> = StorageValue<_, Phase>;
 
 	/// `Some` if a code upgrade has been authorized.
+	/// The post-quantum (or hybrid) key registered for an account: an upgraded classical account,
+	/// or a native post-quantum account that registered its key.
+	///
+	/// Signature checking reads it through [`ChainContext`]'s
+	/// [`Lookup::account_key`](sp_runtime::traits::Lookup::account_key): an account with an
+	/// entry only accepts signatures by its key. Entries are never removed, not even when the
+	/// account is reaped, so a reaped upgraded account can't be signed for with its classical key
+	/// again.
+	#[cfg(feature = "pq")]
+	#[pallet::storage]
+	pub type AccountKeys<T: Config> =
+		StorageMap<_, Blake2_128Concat, T::AccountId, sp_runtime::pq::PqMultiSigner, OptionQuery>;
+
+	/// The deposit ticket for each [`AccountKeys`] entry ([`Config::AccountKeyConsideration`]).
+	#[cfg(feature = "pq")]
+	#[pallet::storage]
+	pub type AccountKeyDeposits<T: Config> =
+		StorageMap<_, Blake2_128Concat, T::AccountId, T::AccountKeyConsideration, OptionQuery>;
+
 	#[pallet::storage]
 	#[pallet::getter(fn authorized_upgrade)]
 	pub(super) type AuthorizedUpgrade<T: Config> =
@@ -2603,6 +2722,86 @@ impl<T: Config> Lookup for ChainContext<T> {
 
 	fn lookup(&self, s: Self::Source) -> Result<Self::Target, LookupError> {
 		<T::Lookup as StaticLookup>::lookup(s)
+	}
+
+	/// The raw [`AccountKeys`] entry (the SCALE-encoded key).
+	#[cfg(feature = "pq")]
+	fn account_key(&self, who: &Self::Target) -> Option<Vec<u8>> {
+		frame_support::storage::unhashed::get_raw(&AccountKeys::<T>::hashed_key_for(who))
+	}
+
+	/// The benchmarked verification weight of `scheme` ([`WeightInfo`]) minus that of sr25519,
+	/// which the base extrinsic weight covers.
+	///
+	/// A scheme enabled in `sp-runtime` but not in this crate (a feature enabled through another
+	/// crate) gets the maximum block weight, so its transactions are never included: enable the
+	/// scheme's feature on `frame-system` too.
+	#[cfg(feature = "pq")]
+	fn extra_verify_weight(&self, scheme: sp_core::crypto::CryptoTypeId) -> Weight {
+		pq_verify_weight::<T>(scheme)
+			.unwrap_or_else(|| T::BlockWeights::get().max_block)
+			.saturating_sub(T::SystemWeightInfo::verify_sr25519())
+	}
+
+	/// One storage read.
+	#[cfg(feature = "pq")]
+	fn account_key_weight(&self) -> Weight {
+		T::DbWeight::get().reads(1)
+	}
+}
+
+/// The benchmarked verification weight of the post-quantum `scheme`, if this crate knows it.
+#[cfg(feature = "pq")]
+fn pq_verify_weight<T: Config>(scheme: sp_core::crypto::CryptoTypeId) -> Option<Weight> {
+	#[cfg(feature = "ml-dsa-44")]
+	if scheme == sp_core::ml_dsa44::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_ml_dsa44());
+	}
+	#[cfg(feature = "ml-dsa-65")]
+	if scheme == sp_core::ml_dsa65::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_ml_dsa65());
+	}
+	#[cfg(feature = "ml-dsa-87")]
+	if scheme == sp_core::ml_dsa87::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_ml_dsa87());
+	}
+	#[cfg(feature = "fn-dsa-512")]
+	if scheme == sp_core::fn_dsa512::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_fn_dsa512());
+	}
+	#[cfg(feature = "fn-dsa-1024")]
+	if scheme == sp_core::fn_dsa1024::CRYPTO_ID {
+		return Some(T::SystemWeightInfo::verify_fn_dsa1024());
+	}
+	let _ = scheme;
+	None
+}
+
+#[cfg(feature = "pq")]
+impl<T: Config> Pallet<T> {
+	/// `who` as an `AccountId32` (the account ids that account keys support).
+	fn pq_account_id32(who: &T::AccountId) -> Result<sp_runtime::AccountId32, DispatchError> {
+		let encoded = who.encode();
+		let bytes: [u8; 32] =
+			encoded.as_slice().try_into().map_err(|_| Error::<T>::AccountIdNotSupported)?;
+		Ok(bytes.into())
+	}
+
+	/// The key registered for `who`, if any.
+	pub fn account_key(who: &T::AccountId) -> Option<sp_runtime::pq::PqMultiSigner> {
+		AccountKeys::<T>::get(who)
+	}
+
+	/// Take the deposit for `key` and register it for `who`.
+	fn insert_account_key(
+		who: &T::AccountId,
+		key: sp_runtime::pq::PqMultiSigner,
+	) -> DispatchResult {
+		use frame_support::traits::{Consideration, Footprint};
+		let deposit = T::AccountKeyConsideration::new(who, Footprint::from_encodable(&key))?;
+		AccountKeyDeposits::<T>::insert(who, deposit);
+		AccountKeys::<T>::insert(who, key);
+		Ok(())
 	}
 }
 

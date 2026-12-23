@@ -22,11 +22,13 @@ frame-support = { workspace = true }
 frame-system = { workspace = true }
 scale-info = { features = ["derive"], workspace = true }
 sp-core = { workspace = true }
+sp-io = { optional = true, workspace = true }
 sp-runtime = { workspace = true }
 
 [dev-dependencies]
 sp-externalities = { default-features = true, workspace = true }
 sp-io = { default-features = true, workspace = true }
+sp-keystore = { default-features = true, workspace = true }
 sp-version = { default-features = true, workspace = true }
 
 [features]
@@ -38,6 +40,7 @@ std = [
 	"frame-system/std",
 	"scale-info/std",
 	"sp-core/std",
+	"sp-io?/std",
 	"sp-runtime/std",
 ]
 
@@ -47,3 +50,13 @@ runtime-benchmarks = [
 	"frame-system/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
 ]
+
+# Benchmarks of the post-quantum account keys and signature checks (see `frame-system`).
+pq = ["frame-system/pq", "sp-io"]
+pq-recommended = ["ml-dsa-65", "ml-dsa-87"]
+pq-extended = ["fn-dsa-1024", "fn-dsa-512", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87"]
+ml-dsa-44 = ["frame-system/ml-dsa-44", "pq", "sp-io/ml-dsa-44", "sp-runtime/ml-dsa-44"]
+ml-dsa-65 = ["frame-system/ml-dsa-65", "pq", "sp-io/ml-dsa-65", "sp-runtime/ml-dsa-65"]
+ml-dsa-87 = ["frame-system/ml-dsa-87", "pq", "sp-io/ml-dsa-87", "sp-runtime/ml-dsa-87"]
+fn-dsa-512 = ["frame-system/fn-dsa-512", "pq", "sp-io/fn-dsa-512", "sp-runtime/fn-dsa-512"]
+fn-dsa-1024 = ["frame-system/fn-dsa-1024", "pq", "sp-io/fn-dsa-1024", "sp-runtime/fn-dsa-1024"]

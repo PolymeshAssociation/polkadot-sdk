@@ -111,6 +111,16 @@ chunk-allocator = ["dep:sp-chunk-allocator"]
 #          runtime without first upgrading your host client!
 improved_panic_error_reporting = []
 
+# Post-quantum signature host functions (verify; keystore generate and sign), one feature per
+# scheme (see the same features of `sp-core`). A node must enable every scheme its runtimes use.
+pq-recommended = ["ml-dsa-65", "ml-dsa-87", "sp-core/pq-recommended", "sp-keystore?/pq-recommended"]
+pq-extended = ["fn-dsa-1024", "fn-dsa-512", "ml-dsa-44", "pq-recommended", "sp-core/pq-extended", "sp-keystore?/pq-extended"]
+ml-dsa-44 = ["sp-core/ml-dsa-44", "sp-keystore?/ml-dsa-44"]
+ml-dsa-65 = ["sp-core/ml-dsa-65", "sp-keystore?/ml-dsa-65"]
+ml-dsa-87 = ["sp-core/ml-dsa-87", "sp-keystore?/ml-dsa-87"]
+fn-dsa-512 = ["sp-core/fn-dsa-512", "sp-keystore?/fn-dsa-512"]
+fn-dsa-1024 = ["sp-core/fn-dsa-1024", "sp-keystore?/fn-dsa-1024"]
+
 # This feature adds BLS crypto primitives.
 # It should not be used in production since the implementation and interface may still
 # be subject to significant changes.
