@@ -691,6 +691,9 @@ pub mod pallet {
 		///
 		/// It is held from the account for as long as the key is registered (keys can't be
 		/// removed yet, so for good). `()` for no deposit. Only used with the `pq` features.
+		///
+		/// For a held deposit, use `HoldConsideration` with [`HoldReason::AccountKey`] (the
+		/// runtime's `RuntimeHoldReason::System(HoldReason::AccountKey)`).
 		#[pallet::no_default_bounds]
 		type AccountKeyConsideration: frame_support::traits::Consideration<
 			Self::AccountId,
@@ -1013,6 +1016,14 @@ pub mod pallet {
 	}
 
 	/// Error for the System pallet
+	/// A reason for this pallet placing a hold on funds.
+	#[pallet::composite_enum]
+	pub enum HoldReason {
+		/// The funds are held as the deposit for a registered account key ([`AccountKeys`]), for
+		/// a [`Config::AccountKeyConsideration`] such as `HoldConsideration`.
+		AccountKey,
+	}
+
 	#[pallet::error]
 	pub enum Error<T> {
 		/// The name of specification does not match between the current runtime

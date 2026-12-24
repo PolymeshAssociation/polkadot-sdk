@@ -148,6 +148,7 @@ impl module_composite_enum_consumer::Config for Runtime {
 
 fn list_all_hold_reason_variants() -> Vec<RuntimeHoldReason> {
 	let variants = vec![
+		RuntimeHoldReason::System(frame_system::HoldReason::AccountKey),
 		RuntimeHoldReason::ModuleSingleInstance(module_single_instance::HoldReason::ModuleSingleInstanceReason1),
 		RuntimeHoldReason::ModuleSingleInstance(module_single_instance::HoldReason::ModuleSingleInstanceReason2),
 		RuntimeHoldReason::ModuleMultiInstance0(<module_multi_instance::HoldReason>::ModuleMultiInstanceReason1),
@@ -170,6 +171,9 @@ fn list_all_hold_reason_variants() -> Vec<RuntimeHoldReason> {
 	// check that we didn't miss any value
 	for v in &variants {
 		match v {
+			RuntimeHoldReason::System(inner) => match inner {
+				frame_system::HoldReason::AccountKey => (),
+			}
 			RuntimeHoldReason::ModuleSingleInstance(inner) => match inner {
 				module_single_instance::HoldReason::ModuleSingleInstanceReason1
 				| module_single_instance::HoldReason::ModuleSingleInstanceReason2 => (),
