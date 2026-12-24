@@ -47,6 +47,11 @@ pallet-registrar-para = { workspace = true }
 pallet-registrar-relay = { workspace = true }
 registrar-primitives = { workspace = true }
 
+# All post-quantum signature schemes, to benchmark their verification weights
+# (`frame_system::verify_weights`).
+frame-system = { features = ["pq-extended"], workspace = true }
+frame-system-benchmarking = { features = ["pq-extended"], optional = true, workspace = true }
+
 [build-dependencies]
 substrate-wasm-builder = { optional = true, workspace = true, default-features = true }
 
@@ -55,6 +60,8 @@ default = ["std"]
 with-tracing = ["polkadot-sdk/with-tracing"]
 std = [
 	"codec/std",
+	"frame-system-benchmarking?/std",
+	"frame-system/std",
 	"hrmp-primitives/std",
 	"log/std",
 	"node-primitives/std",
@@ -74,6 +81,8 @@ std = [
 	"substrate-wasm-builder",
 ]
 runtime-benchmarks = [
+	"frame-system-benchmarking/runtime-benchmarks",
+	"frame-system/runtime-benchmarks",
 	"pallet-example-mbm/runtime-benchmarks",
 	"pallet-example-tasks/runtime-benchmarks",
 	"pallet-hrmp-para/runtime-benchmarks",
@@ -85,6 +94,7 @@ runtime-benchmarks = [
 	"registrar-primitives/runtime-benchmarks",
 ]
 try-runtime = [
+	"frame-system/try-runtime",
 	"pallet-example-mbm/try-runtime",
 	"pallet-example-tasks/try-runtime",
 	"pallet-hrmp-para/try-runtime",

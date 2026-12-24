@@ -8195,6 +8195,7 @@ dependencies = [
  "sc-cli",
  "sp-crypto-ec-utils",
  "sp-genesis-builder 0.8.0",
+ "sp-io 30.0.0",
  "sp-runtime 31.0.1",
  "sp-statement-store",
  "tempfile",
@@ -10937,6 +10938,8 @@ name = "kitchensink-runtime"
 version = "3.0.0-dev"
 dependencies = [
  "array-bytes 6.2.2",
+ "frame-system",
+ "frame-system-benchmarking",
  "hrmp-primitives",
  "log",
  "node-primitives",

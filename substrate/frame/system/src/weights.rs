@@ -83,7 +83,8 @@ pub trait WeightInfo {
 	fn apply_authorized_upgrade() -> Weight;
 	// The post-quantum weights have conservative defaults, so runtimes that don't enable the
 	// `pq` features need no changes. Runtimes that do should generate them with
-	// `frame-system-benchmarking` (`pq` features) on their reference hardware.
+	// `frame-system-benchmarking` (`pq` features) on their reference hardware. The signature
+	// verification weights are in `Config::VerifyWeightInfo` (`crate::verify_weights`).
 
 	/// Default: a conservative estimate (a PQ signature check, the deposit, and reads and writes
 	/// of up to about 2.7 KB).
@@ -96,38 +97,6 @@ pub trait WeightInfo {
 	#[cfg(feature = "pq")]
 	fn register_account_key() -> Weight {
 		Weight::from_parts(500_000_000, 6_000)
-	}
-	/// Verifying an sr25519 signature: the classical check that the base extrinsic weight
-	/// covers, subtracted from the post-quantum verification weights. Default: zero (so the
-	/// default post-quantum weights are charged in full).
-	#[cfg(feature = "pq")]
-	fn verify_sr25519() -> Weight {
-		Weight::zero()
-	}
-	/// Verifying an ML-DSA-44 signature. Default: a conservative estimate.
-	#[cfg(feature = "ml-dsa-44")]
-	fn verify_ml_dsa44() -> Weight {
-		Weight::from_parts(200_000_000, 0)
-	}
-	/// Verifying an ML-DSA-65 signature. Default: a conservative estimate.
-	#[cfg(feature = "ml-dsa-65")]
-	fn verify_ml_dsa65() -> Weight {
-		Weight::from_parts(300_000_000, 0)
-	}
-	/// Verifying an ML-DSA-87 signature. Default: a conservative estimate.
-	#[cfg(feature = "ml-dsa-87")]
-	fn verify_ml_dsa87() -> Weight {
-		Weight::from_parts(450_000_000, 0)
-	}
-	/// Verifying an FN-DSA-512 signature. Default: a conservative estimate.
-	#[cfg(feature = "fn-dsa-512")]
-	fn verify_fn_dsa512() -> Weight {
-		Weight::from_parts(100_000_000, 0)
-	}
-	/// Verifying an FN-DSA-1024 signature. Default: a conservative estimate.
-	#[cfg(feature = "fn-dsa-1024")]
-	fn verify_fn_dsa1024() -> Weight {
-		Weight::from_parts(200_000_000, 0)
 	}
 }
 
