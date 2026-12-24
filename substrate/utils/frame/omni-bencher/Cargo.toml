@@ -18,6 +18,8 @@ frame-benchmarking-cli = { workspace = true }
 polkadot-jemalloc-shim = { workspace = true }
 sc-cli = { workspace = true, default-features = true }
 sp-crypto-ec-utils = { workspace = true, default-features = true, features = ["rfc163"] }
+# The post-quantum host functions, for runtimes that use them (and their benchmarks).
+sp-io = { workspace = true, default-features = true, features = ["pq-extended"] }
 sp-runtime = { workspace = true, default-features = true }
 sp-statement-store = { workspace = true, default-features = true }
 tracing-subscriber = { workspace = true }

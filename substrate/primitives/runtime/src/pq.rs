@@ -188,6 +188,11 @@ pub fn pq_signed_message(
 #[cfg(not(feature = "pq-runtime-verify"))]
 use sp_io::crypto as verifiers;
 
+/// Whether [`PqPublicKey::verify`] verifies in the runtime (the `pq-runtime-verify` feature)
+/// rather than with the `sp-io` host functions. `frame-system` uses it to charge the matching
+/// benchmarked verification weights (`frame_system::verify_weights::ByVerifier`).
+pub const RUNTIME_VERIFY: bool = cfg!(feature = "pq-runtime-verify");
+
 #[cfg(feature = "pq-runtime-verify")]
 mod verifiers {
 	#[cfg(feature = "fn-dsa-1024")]

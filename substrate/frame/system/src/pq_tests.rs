@@ -370,8 +370,19 @@ fn upgrades_take_a_deposit() {
 #[test]
 fn signature_checks_are_weighed() {
 	new_test_ext().execute_with(|| {
-		type W = <Test as Config>::SystemWeightInfo;
+		use crate::verify_weights::{host, in_runtime, WeightInfo};
+		type W = <Test as Config>::VerifyWeightInfo;
+		type Host = host::SubstrateWeight<()>;
+		type InRuntime = in_runtime::SubstrateWeight<()>;
 		let read = RocksDbWeight::get().reads(1);
+		// The default weights follow the verifier `sp-runtime` was built with.
+		let expected = if sp_runtime::pq::RUNTIME_VERIFY {
+			InRuntime::verify_ml_dsa65()
+		} else {
+			Host::verify_ml_dsa65()
+		};
+		assert_eq!(W::verify_ml_dsa65(), expected);
+		assert!(InRuntime::verify_ml_dsa65().ref_time() > Host::verify_ml_dsa65().ref_time());
 		let ml_dsa65 = W::verify_ml_dsa65().saturating_sub(W::verify_sr25519());
 		assert!(ml_dsa65.ref_time() > 0);
 

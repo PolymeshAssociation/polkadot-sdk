@@ -31,7 +31,7 @@ pub struct Pallet<T: Config>(System<T>);
 /// functions. Each returns `BenchmarkError::Skip` when its scheme (or `pq`) is not enabled, so the
 /// benchmarks exist with every set of features and `frame-system`'s default weights apply to the
 /// skipped ones.
-mod pq {
+pub(crate) mod pq {
 	use super::*;
 	use alloc::boxed::Box;
 
@@ -110,15 +110,54 @@ mod pq {
 			Ok(Box::new(move || assert!(sp_io::crypto::sr25519_verify(&sig, &msg, &public))))
 		}
 
+		/// Verify with `sp-core`'s implementation compiled into the runtime (`in_runtime`), or
+		/// with the `sp-io` host function: the two ways `PqPublicKey::verify` can verify
+		/// (`sp_runtime::pq::RUNTIME_VERIFY`), whichever this runtime was built with.
+		fn verify_with(
+			public: &PqPublicKey,
+			sig: &PqSignature,
+			msg: &[u8],
+			in_runtime: bool,
+		) -> bool {
+			macro_rules! verify {
+				($scheme:ident, $host:ident, $k:expr, $s:expr) => {
+					if in_runtime {
+						sp_core::$scheme::verify($s, msg, $k)
+					} else {
+						sp_io::crypto::$host($s, msg, $k)
+					}
+				};
+			}
+			match (public, sig) {
+				#[cfg(feature = "ml-dsa-44")]
+				(PqPublicKey::MlDsa44(k), PqSignature::MlDsa44(s)) => verify!(ml_dsa44, ml_dsa44_verify, k, s),
+				#[cfg(feature = "ml-dsa-65")]
+				(PqPublicKey::MlDsa65(k), PqSignature::MlDsa65(s)) => verify!(ml_dsa65, ml_dsa65_verify, k, s),
+				#[cfg(feature = "ml-dsa-87")]
+				(PqPublicKey::MlDsa87(k), PqSignature::MlDsa87(s)) => verify!(ml_dsa87, ml_dsa87_verify, k, s),
+				#[cfg(feature = "fn-dsa-512")]
+				(PqPublicKey::FnDsa512(k), PqSignature::FnDsa512(s)) => {
+					verify!(fn_dsa512, fn_dsa512_verify, k, s)
+				},
+				#[cfg(feature = "fn-dsa-1024")]
+				(PqPublicKey::FnDsa1024(k), PqSignature::FnDsa1024(s)) => {
+					verify!(fn_dsa1024, fn_dsa1024_verify, k, s)
+				},
+				#[allow(unreachable_patterns)]
+				_ => false,
+			}
+		}
+
 		/// What checking a single-key signature that includes its key costs: hashing the key
-		/// (for the signed message) and verifying.
-		pub fn verify(id: [u8; 4]) -> Result<Check, BenchmarkError> {
+		/// (for the signed message) and verifying, in the runtime (`in_runtime`) or with the
+		/// host function.
+		pub fn verify(id: [u8; 4], in_runtime: bool) -> Result<Check, BenchmarkError> {
 			let public = generate(id).ok_or(BenchmarkError::Skip)?;
 			let msg = message();
 			let sig = sign(&public, &msg);
 			Ok(Box::new(move || {
 				let key_hash = PqMultiSigner::from(public.clone()).key_hash();
-				assert!(public.verify(&sig, &msg) && key_hash != [0; 32]);
+				assert!(verify_with(&public, &sig, &msg, in_runtime) && key_hash != [0; 32]);
 			}))
 		}
 
@@ -177,7 +216,7 @@ mod pq {
 		pub fn verify_sr25519() -> Result<Check, BenchmarkError> {
 			Err(BenchmarkError::Skip)
 		}
-		pub fn verify(_: [u8; 4]) -> Result<Check, BenchmarkError> {
+		pub fn verify(_: [u8; 4], _: bool) -> Result<Check, BenchmarkError> {
 			Err(BenchmarkError::Skip)
 		}
 		pub fn upgrade_account_key<T: frame_system::Config>(
@@ -395,78 +434,8 @@ mod benchmarks {
 		Ok(())
 	}
 
-	// The post-quantum benchmarks are skipped unless their scheme is enabled (see `pq`).
-
-	/// Verifying an sr25519 signature (the classical check that the base extrinsic weight covers).
-	#[benchmark]
-	fn verify_sr25519() -> Result<(), BenchmarkError> {
-		let check = pq::verify_sr25519()?;
-		#[block]
-		{
-			check();
-		}
-		Ok(())
-	}
-
-	/// Verifying a signature of the scheme, with hashing its key (as for a signature that
-	/// includes it).
-	#[benchmark]
-	fn verify_ml_dsa44() -> Result<(), BenchmarkError> {
-		let check = pq::verify(*b"md44")?;
-		#[block]
-		{
-			check();
-		}
-		Ok(())
-	}
-
-	/// Verifying a signature of the scheme, with hashing its key (as for a signature that
-	/// includes it).
-	#[benchmark]
-	fn verify_ml_dsa65() -> Result<(), BenchmarkError> {
-		let check = pq::verify(*b"md65")?;
-		#[block]
-		{
-			check();
-		}
-		Ok(())
-	}
-
-	/// Verifying a signature of the scheme, with hashing its key (as for a signature that
-	/// includes it).
-	#[benchmark]
-	fn verify_ml_dsa87() -> Result<(), BenchmarkError> {
-		let check = pq::verify(*b"md87")?;
-		#[block]
-		{
-			check();
-		}
-		Ok(())
-	}
-
-	/// Verifying a signature of the scheme, with hashing its key (as for a signature that
-	/// includes it).
-	#[benchmark]
-	fn verify_fn_dsa512() -> Result<(), BenchmarkError> {
-		let check = pq::verify(*b"fn51")?;
-		#[block]
-		{
-			check();
-		}
-		Ok(())
-	}
-
-	/// Verifying a signature of the scheme, with hashing its key (as for a signature that
-	/// includes it).
-	#[benchmark]
-	fn verify_fn_dsa1024() -> Result<(), BenchmarkError> {
-		let check = pq::verify(*b"fn1k")?;
-		#[block]
-		{
-			check();
-		}
-		Ok(())
-	}
+	// The post-quantum benchmarks are skipped unless their scheme is enabled (see `pq`). The
+	// signature verification benchmarks are in `crate::verify`.
 
 	/// Upgrading a classical account to a hybrid key with the slowest enabled scheme.
 	#[benchmark]

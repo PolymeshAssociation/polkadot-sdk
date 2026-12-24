@@ -3194,6 +3194,8 @@ mod benches {
 		[pallet_sudo, Sudo]
 		[frame_system, SystemBench::<Runtime>]
 		[frame_system_extensions, SystemExtensionsBench::<Runtime>]
+		[frame_system::verify_weights::host, SystemVerifyHostBench::<Runtime>]
+		[frame_system::verify_weights::in_runtime, SystemVerifyInRuntimeBench::<Runtime>]
 		[pallet_timestamp, Timestamp]
 		[pallet_tips, Tips]
 		[pallet_transaction_storage, TransactionStorage]
@@ -3839,6 +3841,8 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 			use pallet_election_provider_support_benchmarking::Pallet as EPSBench;
 			use frame_system_benchmarking::Pallet as SystemBench;
 			use frame_system_benchmarking::extensions::Pallet as SystemExtensionsBench;
+			use frame_system_benchmarking::verify::host::Pallet as SystemVerifyHostBench;
+			use frame_system_benchmarking::verify::in_runtime::Pallet as SystemVerifyInRuntimeBench;
 			use baseline::Pallet as BaselineBench;
 			use pallet_nomination_pools_benchmarking::Pallet as NominationPoolsBench;
 
@@ -3865,6 +3869,8 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 			use pallet_election_provider_support_benchmarking::Pallet as EPSBench;
 			use frame_system_benchmarking::Pallet as SystemBench;
 			use frame_system_benchmarking::extensions::Pallet as SystemExtensionsBench;
+			use frame_system_benchmarking::verify::host::Pallet as SystemVerifyHostBench;
+			use frame_system_benchmarking::verify::in_runtime::Pallet as SystemVerifyInRuntimeBench;
 			use baseline::Pallet as BaselineBench;
 			use pallet_nomination_pools_benchmarking::Pallet as NominationPoolsBench;
 
