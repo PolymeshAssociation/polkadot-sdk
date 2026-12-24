@@ -179,6 +179,29 @@ pub fn pq_signed_message(
 	m
 }
 
+/// The verifiers of [`PqPublicKey::verify`]: the `sp-io` host functions, or with the
+/// `pq-runtime-verify` feature, `sp-core`'s implementations compiled into the runtime.
+///
+/// Verifying in the runtime lets a runtime accept post-quantum signatures on nodes that don't
+/// have the host functions yet (they are only imported if called), at the cost of slower
+/// verification: benchmark the runtime built with the feature for its weights.
+#[cfg(not(feature = "pq-runtime-verify"))]
+use sp_io::crypto as verifiers;
+
+#[cfg(feature = "pq-runtime-verify")]
+mod verifiers {
+	#[cfg(feature = "fn-dsa-1024")]
+	pub use sp_core::fn_dsa1024::verify as fn_dsa1024_verify;
+	#[cfg(feature = "fn-dsa-512")]
+	pub use sp_core::fn_dsa512::verify as fn_dsa512_verify;
+	#[cfg(feature = "ml-dsa-44")]
+	pub use sp_core::ml_dsa44::verify as ml_dsa44_verify;
+	#[cfg(feature = "ml-dsa-65")]
+	pub use sp_core::ml_dsa65::verify as ml_dsa65_verify;
+	#[cfg(feature = "ml-dsa-87")]
+	pub use sp_core::ml_dsa87::verify as ml_dsa87_verify;
+}
+
 /// A PQ public key (a single-key account's key, or the PQ half of a [`HybridKey`]).
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(
@@ -300,21 +323,20 @@ impl PqPublicKey {
 		pq_account_id(self.tag(), self.as_bytes())
 	}
 
-	/// Verify a `signature` (empty context) over `message`, with the `sp-io` host function.
+	/// Verify a `signature` (empty context) over `message`, with the `sp-io` host function (or,
+	/// with the `pq-runtime-verify` feature, in the runtime itself).
 	pub fn verify(&self, signature: &PqSignature, message: &[u8]) -> bool {
 		match (self, signature) {
 			#[cfg(feature = "ml-dsa-65")]
-			(Self::MlDsa65(k), PqSignature::MlDsa65(s)) => sp_io::crypto::ml_dsa65_verify(s, message, k),
+			(Self::MlDsa65(k), PqSignature::MlDsa65(s)) => verifiers::ml_dsa65_verify(s, message, k),
 			#[cfg(feature = "ml-dsa-87")]
-			(Self::MlDsa87(k), PqSignature::MlDsa87(s)) => sp_io::crypto::ml_dsa87_verify(s, message, k),
+			(Self::MlDsa87(k), PqSignature::MlDsa87(s)) => verifiers::ml_dsa87_verify(s, message, k),
 			#[cfg(feature = "fn-dsa-512")]
-			(Self::FnDsa512(k), PqSignature::FnDsa512(s)) => sp_io::crypto::fn_dsa512_verify(s, message, k),
+			(Self::FnDsa512(k), PqSignature::FnDsa512(s)) => verifiers::fn_dsa512_verify(s, message, k),
 			#[cfg(feature = "ml-dsa-44")]
-			(Self::MlDsa44(k), PqSignature::MlDsa44(s)) => sp_io::crypto::ml_dsa44_verify(s, message, k),
+			(Self::MlDsa44(k), PqSignature::MlDsa44(s)) => verifiers::ml_dsa44_verify(s, message, k),
 			#[cfg(feature = "fn-dsa-1024")]
-			(Self::FnDsa1024(k), PqSignature::FnDsa1024(s)) => {
-				sp_io::crypto::fn_dsa1024_verify(s, message, k)
-			},
+			(Self::FnDsa1024(k), PqSignature::FnDsa1024(s)) => verifiers::fn_dsa1024_verify(s, message, k),
 			#[allow(unreachable_patterns)]
 			_ => false,
 		}
@@ -1041,6 +1063,71 @@ impl From<HybridSignature> for PqMultiSignature {
 	}
 }
 
+/// `From` a classical key or signature into the post-quantum enum, and `TryFrom` back, like
+/// [`MultiSigner`] and [`MultiSignature`].
+macro_rules! classical_conversions {
+	($multi:ident: $($variant:ident($ty:ty)),* $(,)?) => {$(
+		impl From<$ty> for $multi {
+			fn from(x: $ty) -> Self {
+				Self::$variant(x)
+			}
+		}
+
+		impl TryFrom<$multi> for $ty {
+			type Error = ();
+			fn try_from(m: $multi) -> Result<Self, Self::Error> {
+				if let $multi::$variant(x) = m {
+					Ok(x)
+				} else {
+					Err(())
+				}
+			}
+		}
+	)*};
+}
+
+classical_conversions!(PqMultiSigner:
+	Ed25519(ed25519::Public),
+	Sr25519(sr25519::Public),
+	Ecdsa(ecdsa::Public),
+	Eth(ecdsa::KeccakPublic),
+);
+
+classical_conversions!(PqMultiSignature:
+	Ed25519(ed25519::Signature),
+	Sr25519(sr25519::Signature),
+	Ecdsa(ecdsa::Signature),
+	Eth(ecdsa::KeccakSignature),
+);
+
+impl TryFrom<PqMultiSigner> for MultiSigner {
+	type Error = ();
+	/// The classical key, or `Err` for a post-quantum or hybrid key.
+	fn try_from(m: PqMultiSigner) -> Result<Self, Self::Error> {
+		match m {
+			PqMultiSigner::Ed25519(k) => Ok(Self::Ed25519(k)),
+			PqMultiSigner::Sr25519(k) => Ok(Self::Sr25519(k)),
+			PqMultiSigner::Ecdsa(k) => Ok(Self::Ecdsa(k)),
+			PqMultiSigner::Eth(k) => Ok(Self::Eth(k)),
+			_ => Err(()),
+		}
+	}
+}
+
+impl TryFrom<PqMultiSignature> for MultiSignature {
+	type Error = ();
+	/// The classical signature, or `Err` for a post-quantum or hybrid signature.
+	fn try_from(m: PqMultiSignature) -> Result<Self, Self::Error> {
+		match m {
+			PqMultiSignature::Ed25519(s) => Ok(Self::Ed25519(s)),
+			PqMultiSignature::Sr25519(s) => Ok(Self::Sr25519(s)),
+			PqMultiSignature::Ecdsa(s) => Ok(Self::Ecdsa(s)),
+			PqMultiSignature::Eth(s) => Ok(Self::Eth(s)),
+			_ => Err(()),
+		}
+	}
+}
+
 #[cfg(feature = "ml-dsa-65")]
 impl From<SignatureWithKey<ml_dsa65::Public, ml_dsa65::Signature>> for PqMultiSignature {
 	fn from(x: SignatureWithKey<ml_dsa65::Public, ml_dsa65::Signature>) -> Self {
@@ -1264,6 +1351,28 @@ mod tests {
 		let key = hybrid(ec, pq);
 		let pq_sig = pq.sign(&key.pq_message(&key.account_id(), payload));
 		HybridSignature { ec: EcSignature::Sr25519(ec.sign(payload)), pq: pq_sig.into() }.into()
+	}
+
+	#[test]
+	fn classical_conversions() {
+		let pair = sr25519::Pair::from_string("//Alice", None).unwrap();
+		let (public, sig) = (pair.public(), pair.sign(b"msg"));
+		let signer = PqMultiSigner::from(public);
+		assert_eq!(signer, MultiSigner::from(public).into());
+		assert_eq!(sr25519::Public::try_from(signer.clone()), Ok(public));
+		assert_eq!(ed25519::Public::try_from(signer.clone()), Err(()));
+		assert_eq!(MultiSigner::try_from(signer), Ok(MultiSigner::from(public)));
+		let signature = PqMultiSignature::from(sig);
+		assert_eq!(signature, MultiSignature::from(sig).into());
+		assert_eq!(sr25519::Signature::try_from(signature.clone()), Ok(sig));
+		assert_eq!(MultiSignature::try_from(signature), Ok(MultiSignature::from(sig)));
+
+		// Post-quantum and hybrid keys and signatures have no classical form.
+		let pq = alice();
+		assert_eq!(MultiSigner::try_from(PqMultiSigner::from(pq.public())), Err(()));
+		let account = PqMultiSigner::from(pq.public()).into_account();
+		assert_eq!(MultiSignature::try_from(sign_single(&pq, &account, b"m", true, None)), Err(()));
+		assert_eq!(MultiSignature::try_from(sign_hybrid(&pair, &pq, b"m")), Err(()),);
 	}
 
 	#[test]

@@ -104,6 +104,9 @@ pq-extended = [
 	"sp-core/pq-extended",
 	"sp-io/pq-extended",
 ]
+# Verify post-quantum signatures in the runtime (`sp-core`'s code) rather than with the `sp-io`
+# host functions, for nodes that don't have them yet. Slower: benchmark with it for the weights.
+pq-runtime-verify = []
 ml-dsa-44 = ["pq", "sp-core/ml-dsa-44", "sp-io/ml-dsa-44"]
 ml-dsa-65 = ["pq", "sp-core/ml-dsa-65", "sp-io/ml-dsa-65"]
 ml-dsa-87 = ["pq", "sp-core/ml-dsa-87", "sp-io/ml-dsa-87"]
