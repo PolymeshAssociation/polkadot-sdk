@@ -20,7 +20,7 @@
 
 use std::fmt::Debug;
 
-use codec::{Decode, Encode};
+use codec::{Decode, DecodeAll, Encode};
 use finality_grandpa::round::State as RoundState;
 use log::{info, warn};
 
@@ -47,7 +47,9 @@ const CONCLUDED_ROUNDS: &[u8] = b"grandpa_concluded_rounds";
 const AUTHORITY_SET_KEY: &[u8] = b"grandpa_voters";
 const BEST_JUSTIFICATION: &[u8] = b"grandpa_best_justification";
 
-const CURRENT_VERSION: u32 = 3;
+/// 4 with hybrid keys, whose database starts from the bootstrap set (see
+/// [`migrate_from_version3_to_hybrid`]); 3 otherwise.
+const CURRENT_VERSION: u32 = if sp_consensus_grandpa::HYBRID { 4 } else { 3 };
 
 /// The voter set state.
 #[derive(Debug, Clone, Encode, Decode)]
@@ -313,6 +315,61 @@ where
 	Ok(None)
 }
 
+/// The bootstrap set and a paused voter state for it.
+fn bootstrap_persistent<Block: BlockT>(
+	bootstrap: sp_consensus_grandpa::AuthorityId,
+	genesis: (Block::Hash, NumberFor<Block>),
+) -> (AuthoritySet<Block::Hash, NumberFor<Block>>, VoterSetState<Block>) {
+	let set = AuthoritySet::genesis(vec![(bootstrap, 1)])
+		.expect("one authority with weight 1 is a valid authority list; qed.");
+	let state = paused_voter_state(&set, genesis);
+	(set, state)
+}
+
+/// A paused voter state whose last completed round is the genesis round of `set`.
+fn paused_voter_state<Block: BlockT>(
+	set: &AuthoritySet<Block::Hash, NumberFor<Block>>,
+	genesis: (Block::Hash, NumberFor<Block>),
+) -> VoterSetState<Block> {
+	let completed_rounds =
+		VoterSetState::<Block>::live(set.set_id, set, genesis).completed_rounds();
+	VoterSetState::Paused { completed_rounds }
+}
+
+/// Version 3 to 4, with hybrid keys only. A set that decodes with hybrid keys is kept. An ed25519
+/// set is replaced by the bootstrap set with a paused voter, and the best justification, which
+/// holds ed25519 signatures, is deleted. Returns the bootstrap data in that case.
+fn migrate_from_version3_to_hybrid<Block: BlockT, B: AuxStore>(
+	backend: &B,
+	genesis: (Block::Hash, NumberFor<Block>),
+) -> ClientResult<Option<PersistentData<Block>>> {
+	let raw = backend.get_aux(AUTHORITY_SET_KEY)?;
+	let classical = raw.is_some_and(|raw| {
+		AuthoritySet::<Block::Hash, NumberFor<Block>>::decode_all(&mut &raw[..]).is_err()
+	});
+	let bootstrap = sp_consensus_grandpa::bootstrap_authority().filter(|_| classical);
+	let Some(bootstrap) = bootstrap else {
+		CURRENT_VERSION.using_encoded(|s| backend.insert_aux(&[(VERSION_KEY, s)], &[]))?;
+		return Ok(None);
+	};
+
+	let (set, state) = bootstrap_persistent::<Block>(bootstrap, genesis);
+	backend.insert_aux(
+		&[
+			(AUTHORITY_SET_KEY, set.encode().as_slice()),
+			(SET_STATE_KEY, state.encode().as_slice()),
+			(VERSION_KEY, CURRENT_VERSION.encode().as_slice()),
+		],
+		&[BEST_JUSTIFICATION],
+	)?;
+	info!(
+		target: LOG_TARGET,
+		"👴 Replaced the ed25519 GRANDPA authority set with the bootstrap set until the switch to \
+		 hybrid keys",
+	);
+	Ok(Some(PersistentData { authority_set: set.into(), set_state: state.into() }))
+}
+
 /// Load or initialize persistent data from backend.
 pub(crate) fn load_persistent<Block: BlockT, B, G>(
 	backend: &B,
@@ -324,9 +381,18 @@ where
 	B: AuxStore,
 	G: FnOnce() -> ClientResult<AuthorityList>,
 {
-	let version: Option<u32> = load_decode(backend, VERSION_KEY)?;
+	let mut version: Option<u32> = load_decode(backend, VERSION_KEY)?;
 
 	let make_genesis_round = move || RoundState::genesis((genesis_hash, genesis_number));
+
+	if sp_consensus_grandpa::HYBRID && version == Some(3) {
+		if let Some(data) =
+			migrate_from_version3_to_hybrid::<Block, _>(backend, (genesis_hash, genesis_number))?
+		{
+			return Ok(data);
+		}
+		version = Some(CURRENT_VERSION);
+	}
 
 	match version {
 		None => {
@@ -359,7 +425,7 @@ where
 				});
 			}
 		},
-		Some(3) => {
+		Some(v) if v == CURRENT_VERSION => {
 			if let Some(set) = load_decode::<_, AuthoritySet<Block::Hash, NumberFor<Block>>>(
 				backend,
 				AUTHORITY_SET_KEY,
@@ -405,7 +471,11 @@ where
 		.prevote_ghost
 		.expect("state is for completed round; completed rounds must have a prevote ghost; qed.");
 
-	let genesis_state = VoterSetState::live(0, &genesis_set, base);
+	let genesis_state = if genesis_set.is_bootstrap() {
+		paused_voter_state(&genesis_set, base)
+	} else {
+		VoterSetState::live(0, &genesis_set, base)
+	};
 
 	backend.insert_aux(
 		&[
@@ -505,7 +575,7 @@ pub(crate) fn load_authorities<B: AuxStore, H: Decode, N: Decode + Clone + Ord>(
 	load_decode::<_, AuthoritySet<H, N>>(backend, AUTHORITY_SET_KEY).expect("backend error")
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 mod test {
 	use super::*;
 	use sp_consensus_grandpa::AuthorityId;

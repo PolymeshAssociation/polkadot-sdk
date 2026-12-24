@@ -85,10 +85,10 @@ use pallet_broker::{CoreAssignment, CoreIndex, CoretimeInterface, PartsOf57600, 
 use pallet_election_provider_multi_phase::{GeometricDepositBase, SolutionAccuracyOf};
 use pallet_identity::legacy::IdentityInfo;
 /// The ImOnline authority id selected by the PQ feature.
-#[cfg(feature = "pq-fn-dsa")]
+#[cfg(feature = "fn-dsa")]
 pub use pallet_im_online::fn_dsa512::AuthorityId as ImOnlineId;
 /// The ImOnline authority id selected by the PQ feature.
-#[cfg(not(feature = "pq-fn-dsa"))]
+#[cfg(not(feature = "fn-dsa"))]
 pub use pallet_im_online::ml_dsa65::AuthorityId as ImOnlineId;
 use pallet_nfts::PalletFeatures;
 use pallet_nis::WithMaximumOf;
@@ -182,7 +182,9 @@ pub fn wasm_binary_unwrap() -> &'static [u8] {
 	)
 }
 
-/// Runtime version.
+/// Runtime version. The `pq-hybrid` and `pq-fn-dsa` builds are one above the default and `fn-dsa`
+/// builds, which they upgrade.
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
 #[sp_version::runtime_version]
 pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_name: alloc::borrow::Cow::Borrowed("node"),
@@ -192,7 +194,22 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	// and set impl_version to 0. If only runtime
 	// implementation changes and behavior does not, then leave spec_version as
 	// is and increment impl_version.
-	spec_version: 269,
+	spec_version: 270,
+	impl_version: 0,
+	apis: RUNTIME_API_VERSIONS,
+	transaction_version: 2,
+	system_version: 1,
+};
+
+/// Runtime version. The `pq-hybrid` and `pq-fn-dsa` builds are one above the default and `fn-dsa`
+/// builds, which they upgrade.
+#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
+#[sp_version::runtime_version]
+pub const VERSION: RuntimeVersion = RuntimeVersion {
+	spec_name: alloc::borrow::Cow::Borrowed("node"),
+	impl_name: alloc::borrow::Cow::Borrowed("substrate-node"),
+	authoring_version: 10,
+	spec_version: 271,
 	impl_version: 0,
 	apis: RUNTIME_API_VERSIONS,
 	transaction_version: 2,
@@ -696,6 +713,7 @@ impl pallet_authorship::Config for Runtime {
 	type EventHandler = (Staking, ImOnline);
 }
 
+#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
 impl_opaque_keys! {
 	pub struct SessionKeys {
 		pub grandpa: Grandpa,
@@ -705,6 +723,22 @@ impl_opaque_keys! {
 		pub mixnet: Mixnet,
 		pub beefy: Beefy,
 		pub pq_seal: PqSeal,
+	}
+}
+
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+impl_opaque_keys! {
+	/// `SessionKeys` with ed25519 GRANDPA and, ahead of the switch to hybrid GRANDPA, the hybrid
+	/// `grpq` key.
+	pub struct SessionKeys {
+		pub grandpa: Grandpa,
+		pub babe: Babe,
+		pub im_online: ImOnline,
+		pub authority_discovery: AuthorityDiscovery,
+		pub mixnet: Mixnet,
+		pub beefy: Beefy,
+		pub pq_seal: PqSeal,
+		pub grandpa_pq: pallet_grandpa::HybridKeyHandler<AccountId>,
 	}
 }
 
@@ -3020,7 +3054,10 @@ const IDENTITY_MIGRATION_KEY_LIMIT: u64 = u64::MAX;
 #[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
 type PqSessionKeysMigration = pq_upgrade::AddPqSessionKeys;
 #[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
-type PqSessionKeysMigration = ();
+type PqSessionKeysMigration = (
+	pq_grandpa_switch::SwitchGrandpaKeys,
+	pallet_grandpa::migrations::SwitchToHybrid<Runtime, pq_grandpa_switch::SwitchDelay>,
+);
 
 type Migrations = (
 	pallet_nomination_pools::migration::versioned::V6ToV7<Runtime>,
@@ -3030,7 +3067,8 @@ type Migrations = (
 	PqSessionKeysMigration,
 );
 
-/// Upgrade of a running classical chain to PQ session keys.
+/// Upgrade of a running chain from classical session keys to `SessionKeys` with the PQ ImOnline,
+/// seal and hybrid GRANDPA keys.
 #[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
 pub mod pq_upgrade {
 	use super::*;
@@ -3050,28 +3088,26 @@ pub mod pq_upgrade {
 		}
 	}
 
-	/// A key no one holds, unique per validator and key type:
-	/// `blake2_256(b"pq-upgrade-placeholder" || tag || who)` followed by zeros.
+	/// A key no one holds, unique per validator and key type (see
+	/// [`sp_runtime::app_crypto::placeholder_public`]).
 	pub fn placeholder<P: ByteArray>(who: &AccountId, tag: &[u8; 4]) -> P {
-		let mut raw = vec![0u8; P::LEN];
-		raw[..32].copy_from_slice(
-			&(b"pq-upgrade-placeholder", tag, who).using_encoded(sp_core::hashing::blake2_256),
-		);
-		P::from_slice(&raw).expect("`raw` has length `P::LEN`")
+		sp_runtime::app_crypto::placeholder_public(tag, &who.encode())
 	}
 
-	/// Translates `NextKeys` and `QueuedKeys` from [`ClassicalSessionKeys`], filling the ImOnline
-	/// and seal keys with [`placeholder`]s until each validator calls `set_keys`, and clears the
-	/// sr25519 `ImOnline::Keys`. Does nothing when `QueuedKeys` already decodes as `SessionKeys`.
+	/// Translates `NextKeys` and `QueuedKeys` from [`ClassicalSessionKeys`] to `SessionKeys`,
+	/// filling the ImOnline, seal and `grpq` keys with [`placeholder`]s until the validator calls
+	/// `set_keys`, and clears the sr25519 `ImOnline::Keys`. Does nothing when `QueuedKeys` already
+	/// decodes as `SessionKeys`.
 	pub struct AddPqSessionKeys;
 
 	impl OnRuntimeUpgrade for AddPqSessionKeys {
 		fn on_runtime_upgrade() -> Weight {
-			let queued = unhashed::get_raw(&pallet_session::QueuedKeys::<Runtime>::hashed_key());
-			let classical = queued.is_some_and(|raw| {
-				<Vec<(AccountId, SessionKeys)>>::decode_all(&mut &raw[..]).is_err()
-			});
-			if !classical {
+			let Some(queued) =
+				unhashed::get_raw(&pallet_session::QueuedKeys::<Runtime>::hashed_key())
+			else {
+				return <Runtime as frame_system::Config>::DbWeight::get().reads(1);
+			};
+			if <Vec<(AccountId, SessionKeys)>>::decode_all(&mut &queued[..]).is_ok() {
 				return <Runtime as frame_system::Config>::DbWeight::get().reads(1);
 			}
 			Session::upgrade_keys::<ClassicalSessionKeys, _>(|who, old| SessionKeys {
@@ -3082,8 +3118,63 @@ pub mod pq_upgrade {
 				mixnet: old.mixnet,
 				beefy: old.beefy,
 				pq_seal: placeholder(&who, b"pqsl"),
+				grandpa_pq: placeholder(&who, b"grpq"),
 			});
 			pallet_im_online::Keys::<Runtime>::kill();
+			RuntimeBlockWeights::get().max_block
+		}
+	}
+}
+
+/// Switch of a running chain from ed25519 to hybrid GRANDPA keys.
+#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
+pub mod pq_grandpa_switch {
+	use super::*;
+	use codec::DecodeAll;
+	use frame_support::{storage::unhashed, traits::OnRuntimeUpgrade};
+
+	impl_opaque_keys! {
+		/// `SessionKeys` of the default build: ed25519 GRANDPA and the hybrid `grpq` key.
+		pub struct HybridKeySessionKeys {
+			pub grandpa: sp_consensus_grandpa::classical::Public,
+			pub babe: Babe,
+			pub im_online: ImOnline,
+			pub authority_discovery: AuthorityDiscovery,
+			pub mixnet: Mixnet,
+			pub beefy: Beefy,
+			pub pq_seal: PqSeal,
+			pub grandpa_pq: Grandpa,
+		}
+	}
+
+	parameter_types! {
+		/// Sessions from the upgrade to the switch.
+		pub const SwitchDelay: u32 = if cfg!(feature = "fast-epochs") { 3 } else { 2 };
+	}
+
+	/// Translates `NextKeys` and `QueuedKeys` from [`HybridKeySessionKeys`], making the `grpq` key
+	/// the GRANDPA key and dropping the ed25519 one. Does nothing unless `QueuedKeys` decodes as
+	/// [`HybridKeySessionKeys`].
+	pub struct SwitchGrandpaKeys;
+
+	impl OnRuntimeUpgrade for SwitchGrandpaKeys {
+		fn on_runtime_upgrade() -> Weight {
+			let queued = unhashed::get_raw(&pallet_session::QueuedKeys::<Runtime>::hashed_key());
+			let before_switch = queued.is_some_and(|raw| {
+				<Vec<(AccountId, HybridKeySessionKeys)>>::decode_all(&mut &raw[..]).is_ok()
+			});
+			if !before_switch {
+				return <Runtime as frame_system::Config>::DbWeight::get().reads(1);
+			}
+			Session::upgrade_keys::<HybridKeySessionKeys, _>(|_, old| SessionKeys {
+				grandpa: old.grandpa_pq,
+				babe: old.babe,
+				im_online: old.im_online,
+				authority_discovery: old.authority_discovery,
+				mixnet: old.mixnet,
+				beefy: old.beefy,
+				pq_seal: old.pq_seal,
+			});
 			RuntimeBlockWeights::get().max_block
 		}
 	}
@@ -3236,9 +3327,6 @@ impl
 
 #[cfg(feature = "runtime-benchmarks")]
 mod benches {
-	// The two benchmark lists below differ only in `pallet_grandpa`: gated off under hybrid
-	// GRANDPA because its benchmarking module is not compiled there. Keep them in sync.
-	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
 	polkadot_sdk::frame_benchmarking::define_benchmarks!(
 		[frame_benchmarking, BaselineBench::<Runtime>]
 		[frame_benchmarking_pallet_pov, Pov]
@@ -3269,84 +3357,6 @@ mod benches {
 		[pallet_nis, Nis]
 		[pallet_parameters, Parameters]
 		[pallet_grandpa, Grandpa]
-		[pallet_identity, Identity]
-		[pallet_im_online, ImOnline]
-		[pallet_indices, Indices]
-		[pallet_lottery, Lottery]
-		[pallet_membership, TechnicalMembership]
-		[pallet_message_queue, MessageQueue]
-		[pallet_migrations, MultiBlockMigrations]
-		[pallet_mmr, Mmr]
-		[pallet_multi_asset_bounties, MultiAssetBounties]
-		[pallet_assets_precompiles, AssetsPrecompiles]
-		[pallet_multisig, Multisig]
-		[pallet_nomination_pools, NominationPoolsBench::<Runtime>]
-		[pallet_offences, OffencesBench::<Runtime>]
-		[pallet_oracle, Oracle]
-		[pallet_preimage, Preimage]
-		[pallet_proxy, Proxy]
-		[pallet_ranked_collective, RankedCollective]
-		[pallet_referenda, Referenda]
-		[pallet_recovery, Recovery]
-		[pallet_remark, Remark]
-		[pallet_salary, Salary]
-		[pallet_scheduler, Scheduler]
-		[pallet_glutton, Glutton]
-		[pallet_session, SessionBench::<Runtime>]
-		[pallet_society, Society]
-		[pallet_staking, Staking]
-		[pallet_state_trie_migration, StateTrieMigration]
-		[pallet_sudo, Sudo]
-		[frame_system, SystemBench::<Runtime>]
-		[frame_system_extensions, SystemExtensionsBench::<Runtime>]
-		[pallet_timestamp, Timestamp]
-		[pallet_tips, Tips]
-		[pallet_transaction_storage, TransactionStorage]
-		[pallet_treasury, Treasury]
-		[pallet_asset_rate, AssetRate]
-		[pallet_uniques, Uniques]
-		[pallet_nfts, Nfts]
-		[pallet_nft_fractionalization, NftFractionalization]
-		[pallet_utility, Utility]
-		[pallet_vesting, Vesting]
-		[pallet_whitelist, Whitelist]
-		[pallet_tx_pause, TxPause]
-		[pallet_safe_mode, SafeMode]
-		[pallet_example_mbm, PalletExampleMbms]
-		[pallet_asset_conversion_ops, AssetConversionMigration]
-		[pallet_verify_signature, VerifySignature]
-		[pallet_meta_tx, MetaTx]
-	);
-	#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
-	polkadot_sdk::frame_benchmarking::define_benchmarks!(
-		[frame_benchmarking, BaselineBench::<Runtime>]
-		[frame_benchmarking_pallet_pov, Pov]
-		[pallet_alliance, Alliance]
-		[pallet_assets, Assets]
-		[pallet_babe, Babe]
-		[pallet_bags_list, VoterList]
-		[pallet_balances, Balances]
-		[pallet_beefy_mmr, MmrLeaf]
-		[pallet_bounties, Bounties]
-		[pallet_broker, Broker]
-		[pallet_child_bounties, ChildBounties]
-		[pallet_collective, Council]
-		[pallet_conviction_voting, ConvictionVoting]
-		[pallet_contracts, Contracts]
-		[pallet_revive, Revive]
-		[pallet_core_fellowship, CoreFellowship]
-		[pallet_example_tasks, TasksExample]
-		[pallet_democracy, Democracy]
-		[pallet_asset_conversion, AssetConversion]
-		[pallet_asset_rewards, AssetRewards]
-		[pallet_asset_conversion_tx_payment, AssetConversionTxPayment]
-		[pallet_transaction_payment, TransactionPayment]
-		[pallet_election_provider_multi_phase, ElectionProviderMultiPhase]
-		[pallet_election_provider_support_benchmarking, EPSBench::<Runtime>]
-		[pallet_elections_phragmen, Elections]
-		[pallet_fast_unstake, FastUnstake]
-		[pallet_nis, Nis]
-		[pallet_parameters, Parameters]
 		[pallet_identity, Identity]
 		[pallet_im_online, ImOnline]
 		[pallet_indices, Indices]
@@ -3564,17 +3574,19 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 	}
 
 	impl sp_consensus_pq_seal::PqSealApi<Block> for Runtime {
-		fn seal_key(slot: u64, authority_index: u32) -> Option<sp_consensus_pq_seal::AuthorityId> {
+		fn seal_key(
+			slot: u64,
+			authority_index: u32,
+		) -> (bool, Option<sp_consensus_pq_seal::AuthorityId>) {
 			// A block whose slot is past the current epoch rotates the session in its own
 			// `on_initialize`, so the next set authors it.
 			let next = u64::from(pallet_babe::GenesisSlot::<Runtime>::get()) != 0
 				&& slot >= u64::from(Babe::current_epoch_start())
 					.saturating_add(EpochDuration::get());
-			PqSeal::seal_key(authority_index, next)
-		}
-
-		fn seal_required() -> bool {
-			pallet_pq_seal::SealRequired::<Runtime>::get()
+			(
+				pallet_pq_seal::SealRequired::<Runtime>::get(),
+				PqSeal::seal_key(authority_index, next),
+			)
 		}
 	}
 
@@ -3608,11 +3620,16 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 			authority_id: sp_consensus_babe::AuthorityId,
 		) -> Option<sp_consensus_babe::OpaqueKeyOwnershipProof> {
 			use codec::Encode;
+			use sp_core::crypto::ByteArray;
 
-			let validator = Session::validators().into_iter().find(|v| {
-				Session::load_keys(v).map_or(false, |keys| keys.babe == authority_id)
-			})?;
-			let pq_key = Session::load_keys(&validator)?.pq_seal;
+			// The seal key the BABE key's holder signs with in the current session.
+			let (_, pq_key) = Historical::current_session_keys_of(
+				sp_consensus_babe::KEY_TYPE,
+				authority_id.as_slice(),
+			)?
+			.into_iter()
+			.find(|(id, _)| *id == sp_consensus_pq_seal::KEY_TYPE)?;
+			let pq_key = sp_consensus_pq_seal::AuthorityId::from_slice(&pq_key).ok()?;
 			let proof =
 				pallet_pq_seal::equivocation::PqKeyOwnerProofSystem::<Historical>::prove_with_pq(
 					authority_id,
@@ -4171,8 +4188,64 @@ mod tests {
 			assert_eq!(next.beefy, old.beefy);
 			assert_eq!(next.im_online, placeholder(&who, b"imon"));
 			assert_eq!(next.pq_seal, placeholder(&who, b"pqsl"));
+			assert_eq!(next.grandpa_pq, sp_consensus_grandpa::hybrid::placeholder(&who.encode()));
+			let zero_run = |k: &[u8]| k.windows(32).any(|w| w.iter().all(|b| *b == 0));
+			assert!(!zero_run(next.im_online.as_slice()));
+			assert!(!zero_run(next.pq_seal.as_slice()));
+			assert!(!zero_run(next.grandpa_pq.as_slice()));
 
 			AddPqSessionKeys::on_runtime_upgrade();
+			assert_eq!(pallet_session::NextKeys::<Runtime>::get(&who), Some(next));
+		});
+	}
+
+	#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
+	#[test]
+	fn pq_grandpa_switch_moves_the_hybrid_key_into_grandpa() {
+		use frame_support::{storage::unhashed, traits::OnRuntimeUpgrade};
+		use pq_grandpa_switch::{HybridKeySessionKeys, SwitchGrandpaKeys};
+		use sp_core::crypto::ByteArray;
+		use sp_runtime::app_crypto::placeholder_public;
+
+		sp_io::TestExternalities::default().execute_with(|| {
+			let who = AccountId::from([1u8; 32]);
+			let raw = who.encode();
+			let old = HybridKeySessionKeys {
+				grandpa: placeholder_public(b"gran", &raw),
+				babe: placeholder_public(b"babe", &raw),
+				im_online: placeholder_public(b"imon", &raw),
+				authority_discovery: placeholder_public(b"audi", &raw),
+				mixnet: placeholder_public(b"mixn", &raw),
+				beefy: placeholder_public(b"beef", &raw),
+				pq_seal: placeholder_public(b"pqsl", &raw),
+				grandpa_pq: placeholder_public(b"grpq", &raw),
+			};
+			unhashed::put(
+				&pallet_session::QueuedKeys::<Runtime>::hashed_key(),
+				&vec![(who.clone(), old.clone())],
+			);
+			unhashed::put(&pallet_session::NextKeys::<Runtime>::hashed_key_for(&who), &old);
+			let owner = |id: KeyTypeId, key: &[u8]| {
+				pallet_session::KeyOwner::<Runtime>::get((id, key.to_vec()))
+			};
+			let gran = sp_core::crypto::key_types::GRANDPA;
+			let grpq = sp_consensus_grandpa::GRANDPA_PQ;
+			pallet_session::KeyOwner::<Runtime>::insert((gran, old.grandpa.to_raw_vec()), &who);
+			pallet_session::KeyOwner::<Runtime>::insert((grpq, old.grandpa_pq.to_raw_vec()), &who);
+
+			SwitchGrandpaKeys::on_runtime_upgrade();
+
+			let next = pallet_session::NextKeys::<Runtime>::get(&who).unwrap();
+			assert_eq!(
+				pallet_session::QueuedKeys::<Runtime>::get(),
+				vec![(who.clone(), next.clone())]
+			);
+			assert_eq!(next.grandpa, old.grandpa_pq);
+			assert_eq!(next.pq_seal, old.pq_seal);
+			assert_eq!(owner(gran, &old.grandpa.to_raw_vec()), None);
+			assert_eq!(owner(grpq, &old.grandpa_pq.to_raw_vec()), Some(who.clone()));
+
+			SwitchGrandpaKeys::on_runtime_upgrade();
 			assert_eq!(pallet_session::NextKeys::<Runtime>::get(&who), Some(next));
 		});
 	}

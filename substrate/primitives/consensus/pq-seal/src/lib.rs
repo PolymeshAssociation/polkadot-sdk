@@ -64,10 +64,9 @@ pub type AuthoritySignature = seal_app::Signature;
 sp_api::decl_runtime_apis! {
 	/// PQ block seal keys.
 	pub trait PqSealApi {
-		/// Seal key of the BABE authority `authority_index` for a block at `slot` built on the
-		/// block this is called at.
-		fn seal_key(slot: u64, authority_index: u32) -> Option<AuthorityId>;
-		/// Whether blocks without a valid seal are rejected.
-		fn seal_required() -> bool;
+		/// Whether blocks without a valid seal are rejected, and the seal key of the BABE
+		/// authority `authority_index` for a block at `slot` built on the block this is called
+		/// at.
+		fn seal_key(slot: u64, authority_index: u32) -> (bool, Option<AuthorityId>);
 	}
 }

@@ -184,6 +184,10 @@ pq-extended = ["fn-dsa-1024", "fn-dsa-512", "ml-dsa-44", "pq-recommended"]
 ml-dsa-44 = ["libcrux-ml-dsa/mldsa44"]
 ml-dsa-65 = ["libcrux-ml-dsa/mldsa65"]
 ml-dsa-87 = ["libcrux-ml-dsa/mldsa87"]
+# Opt-in runtime-dispatched SIMD backends for ML-DSA (NEON via `simd128`, AVX2 via `simd256`), for
+# native builds only. Off by default.
+pq-simd128 = ["libcrux-ml-dsa?/simd128"]
+pq-simd256 = ["libcrux-ml-dsa?/simd256"]
 fn-dsa-512 = ["fn-dsa"]
 fn-dsa-1024 = ["fn-dsa"]
 # Hybrid ed25519 + post-quantum schemes (RFC 10073), one per post-quantum scheme.

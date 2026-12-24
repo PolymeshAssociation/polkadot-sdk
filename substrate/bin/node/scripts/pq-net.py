@@ -9,7 +9,9 @@ Usage: python3 pq-net.py STEP [ARGS]
   upgrade PQ_WASM              sudo `set_code` from Alice
   rotate                       each validator: `author_rotateKeysWithOwner`, then `set_keys`
   keys                         per validator: whether `NextKeys` holds a real or placeholder
-                               ImOnline and seal key
+                               key in each PQ slot (ImOnline, seal, hybrid GRANDPA)
+  grandpa                      runtime `CurrentSetId`, `PqSwitchSession` and `Authorities`, and
+                               each node's GRANDPA set id and finalized head
   enforce                      sudo `set_seal_required(true)` from Alice
   watch BLOCKS                 per new block: number, spec version, seal present, author index,
                                finalized head
@@ -25,11 +27,13 @@ Usage: python3 pq-net.py STEP [ARGS]
 Validator i serves RPC on 9950+i (`pq-local-net.sh`). Run from the polkadot-sdk root. The node
 binary is `$PQ_BIN` (default `target/release/substrate-node`), the signer `$PQ_TOOL` (default
 `target/release/examples/pq_tx`), built for the same runtime features as the net. `keys` reads
-the `SessionKeys` field lengths from `$PQ_GRANDPA_LEN`, `$PQ_IM_ONLINE_LEN`, `$PQ_SEAL_LEN` and
-`$PQ_MIXNET_LEN` (default 32, 1952, 1952, 32). `keys` and `rotate` read the validator list from
+the `SessionKeys` field lengths from `$PQ_GRANDPA_LEN`, `$PQ_IM_ONLINE_LEN`, `$PQ_SEAL_LEN`,
+`$PQ_MIXNET_LEN` and `$PQ_HYBRID_GRANDPA_LEN` (default 32, 1952, 1952, 32, 1984; FN-DSA-512 keys
+are 897 B and hybrid FN-DSA ones 929 B). `keys` and `rotate` read the validator list from
 `Session::Validators`; `rotate` takes `$PQ_VALIDATORS` instead if set.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -173,32 +177,72 @@ def twox128(data):
     return b"".join(xxh64(data, s).to_bytes(8, "little") for s in (0, 1))
 
 
-def session_key_layout():
-    """Byte offsets of `im_online` and `pq_seal` in `SessionKeys`."""
+def placeholder(tag, who, length):
+    """`sp_application_crypto::placeholder_public` of `length` bytes for key type `tag`."""
+    out, i = b"", 0
+    while len(out) < length:
+        data = b"pq-upgrade-placeholder" + tag + compact(len(who)) + who + i.to_bytes(4, "little")
+        out += hashlib.blake2b(data, digest_size=32).digest()
+        i += 1
+    return out[:length]
+
+
+def session_key_layout(total):
+    """(name, key type, offset, length) of the PQ keys in a `SessionKeys` value of `total` bytes."""
     grandpa = int(os.environ.get("PQ_GRANDPA_LEN", "32"))
     im_online = int(os.environ.get("PQ_IM_ONLINE_LEN", "1952"))
     pq_seal = int(os.environ.get("PQ_SEAL_LEN", "1952"))
     mixnet = int(os.environ.get("PQ_MIXNET_LEN", "32"))
+    hybrid = int(os.environ.get("PQ_HYBRID_GRANDPA_LEN", "1984"))
+    seal_era = grandpa + 32 + im_online + 32 + mixnet + 33 + pq_seal
+    if total == seal_era - grandpa + hybrid:
+        grandpa = hybrid
     im_online_at = grandpa + 32
     pq_seal_at = im_online_at + im_online + 32 + mixnet + 33
-    return im_online_at, im_online, pq_seal_at, pq_seal_at + pq_seal
+    layout = [("im_online", b"imon", im_online_at, im_online), ("pq_seal", b"pqsl", pq_seal_at, pq_seal)]
+    if grandpa == hybrid:
+        layout.insert(0, ("grandpa", b"grpq", 0, hybrid))
+    if total == seal_era + hybrid:
+        layout.append(("grandpa_pq", b"grpq", seal_era, hybrid))
+    return layout, pq_seal_at + pq_seal + (hybrid if total == seal_era + hybrid else 0)
 
 
 def keys(port=9950):
-    """Whether `Session::NextKeys` holds a real or placeholder ImOnline and seal key."""
-    im_at, im_len, seal_at, total = session_key_layout()
+    """Whether `Session::NextKeys` holds a real or placeholder PQ key in each slot."""
     prefix = twox128(b"Session") + twox128(b"NextKeys")
     names = [n for n in session_validators(port) if n in VALIDATORS] or VALIDATORS
     for name in names:
         who = bytes.fromhex(inspect(f"//{name.capitalize()}//stash")["accountId"][2:])
         key = prefix + xxh64(who, 0).to_bytes(8, "little") + who
         raw = bytes.fromhex((rpc(port, "state_getStorage", ["0x" + key.hex()]) or "0x")[2:])
+        layout, total = session_key_layout(len(raw))
         if len(raw) != total:
-            print(f"{name}: NextKeys {len(raw)} B, expected {total} B for PQ SessionKeys")
+            print(f"{name}: NextKeys {len(raw)} B, not a PQ SessionKeys layout")
             continue
-        im_online, pq_seal = raw[im_at : im_at + im_len], raw[seal_at:]
-        kind = lambda k: "placeholder" if not any(k[32:]) else "real"
-        print(f"{name}: im_online {kind(im_online)}, pq_seal {kind(pq_seal)}")
+        kinds = [
+            f"{field} {'placeholder' if raw[at : at + n] == placeholder(tag, who, n) else 'real'}"
+            for field, tag, at, n in layout
+        ]
+        print(f"{name}: " + ", ".join(kinds))
+
+
+def grandpa(port=9950):
+    """Runtime GRANDPA state at the best block and each node's set id and finalized head."""
+    set_id = int.from_bytes(bytes.fromhex((storage(port, b"Grandpa", b"CurrentSetId") or "0x00")[2:]), "little")
+    switch = storage(port, b"Grandpa", b"PqSwitchSession")
+    switch = int.from_bytes(bytes.fromhex(switch[2:]), "little") if switch else None
+    auth = bytes.fromhex((storage(port, b"Grandpa", b"Authorities") or "0x00")[2:])
+    index = int.from_bytes(bytes.fromhex((storage(port, b"Session", b"CurrentIndex") or "0x00")[2:]), "little")
+    _, header = block(port)
+    print(f"head #{int(header['number'], 16)} session {index} CurrentSetId {set_id} "
+          f"PqSwitchSession {switch} Authorities {auth[0] >> 2 if auth else 0} ({len(auth)} B)")
+    for i, name in enumerate(VALIDATORS):
+        try:
+            fin = rpc(9950 + i, "chain_getHeader", [rpc(9950 + i, "chain_getFinalizedHead")])
+            rounds = rpc(9950 + i, "grandpa_roundState")
+            print(f"{name}: finalized #{int(fin['number'], 16)} set {rounds['setId']}")
+        except Exception as e:
+            print(f"{name}: {e}")
 
 
 def compact(n):
@@ -344,6 +388,8 @@ def main():
         rotate()
     elif step == "keys":
         keys()
+    elif step == "grandpa":
+        grandpa()
     elif step == "enforce":
         submit(9950, "alice", "//Alice", "seal-required", "true")
     elif step == "watch" and len(rest) == 1:

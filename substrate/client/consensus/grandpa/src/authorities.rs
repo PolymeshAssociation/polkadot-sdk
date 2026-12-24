@@ -122,6 +122,11 @@ where
 		self.inner().clone()
 	}
 
+	/// Whether the current set is the bootstrap set (see [`AuthoritySet::is_bootstrap`]).
+	pub fn is_bootstrap(&self) -> bool {
+		self.inner().is_bootstrap()
+	}
+
 	/// Clone the inner `AuthoritySetChanges`.
 	pub fn authority_set_changes(&self) -> AuthoritySetChanges<N> {
 		self.inner().authority_set_changes.clone()
@@ -221,6 +226,14 @@ where
 		(self.set_id, &self.current_authorities[..])
 	}
 
+	/// Whether this is the bootstrap set a node with hybrid keys holds before the switch:
+	/// [`sp_consensus_grandpa::bootstrap_authority`] alone.
+	pub fn is_bootstrap(&self) -> bool {
+		sp_consensus_grandpa::bootstrap_authority().is_some_and(
+			|bootstrap| matches!(&self.current_authorities[..], [(id, _)] if *id == bootstrap),
+		)
+	}
+
 	/// Revert to a specified block given its `hash` and `number`.
 	/// This removes all the authority set changes that were announced after
 	/// the revert point.
@@ -274,9 +287,14 @@ where
 		F: Fn(&H, &H) -> Result<bool, E>,
 		E: std::error::Error,
 	{
+		// The chain of `best_hash` includes `best_hash` itself.
+		let in_chain = |canon_hash: &H| -> Result<bool, E> {
+			Ok(canon_hash == best_hash || is_descendent_of(canon_hash, best_hash)?)
+		};
+
 		let mut forced = None;
 		for change in &self.pending_forced_changes {
-			if is_descendent_of(&change.canon_hash, best_hash)? {
+			if in_chain(&change.canon_hash)? {
 				forced = Some((change.canon_hash.clone(), change.canon_height.clone()));
 				break;
 			}
@@ -284,7 +302,7 @@ where
 
 		let mut standard = None;
 		for (_, _, change) in self.pending_standard_changes.roots() {
-			if is_descendent_of(&change.canon_hash, best_hash)? {
+			if in_chain(&change.canon_hash)? {
 				standard = Some((change.canon_hash.clone(), change.canon_height.clone()));
 				break;
 			}
@@ -796,7 +814,7 @@ impl<N: Ord + Clone> AuthoritySetChanges<N> {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 mod tests {
 	use super::*;
 	use sp_core::crypto::{ByteArray, UncheckedFrom};
@@ -1490,6 +1508,16 @@ mod tests {
 			Some(("hash_b", 4)),
 		);
 
+		// a best block that signals a change is in the chain of that change
+		assert_eq!(
+			authorities.next_change(&"hash_a0", &is_descendent_of).unwrap(),
+			Some(("hash_a0", 5)),
+		);
+		assert_eq!(
+			authorities.next_change(&"hash_b", &is_descendent_of).unwrap(),
+			Some(("hash_b", 4)),
+		);
+
 		// we apply the change at A0 which should prune it and the fork at B
 		authorities
 			.apply_standard_changes("hash_a0", 5, &is_descendent_of, false, None)
@@ -1520,6 +1548,12 @@ mod tests {
 		// it should take precedence over the change at A1 (#10)
 		assert_eq!(
 			authorities.next_change(&"best_a", &is_descendent_of).unwrap(),
+			Some(("hash_a10", 8)),
+		);
+
+		// and is found when it is signalled by the best block itself
+		assert_eq!(
+			authorities.next_change(&"hash_a10", &is_descendent_of).unwrap(),
 			Some(("hash_a10", 8)),
 		);
 	}

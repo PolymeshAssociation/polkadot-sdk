@@ -386,7 +386,7 @@ where
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 mod tests {
 	use super::WarpSyncProof;
 	use crate::{AuthoritySetChanges, GrandpaJustification};

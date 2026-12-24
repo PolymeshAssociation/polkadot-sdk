@@ -52,10 +52,11 @@ substrate-test-client = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
-pq-fn-dsa = [
-	"kitchensink-runtime/pq-fn-dsa",
+fn-dsa = [
+	"kitchensink-runtime/fn-dsa",
 	"pallet-im-online/fn-dsa-512",
 ]
+pq-fn-dsa = ["fn-dsa", "kitchensink-runtime/pq-fn-dsa"]
 
 [dev-dependencies]
 pallet-pq-seal = { default-features = true, workspace = true }

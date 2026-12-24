@@ -65,6 +65,24 @@ mod traits;
 
 pub use traits::*;
 
+/// Public key for a session key slot that a runtime upgrade adds before the validator `who` sets
+/// its own key. Its `P::LEN` bytes are `blake2_256(("pq-upgrade-placeholder", tag, who, i))` for
+/// `i = 0, 1, ..`, truncated, so no part of the key is fixed and no one holds its secret.
+pub fn placeholder_public<P: ByteArray>(tag: &[u8; 4], who: &[u8]) -> P {
+	let mut raw = Vec::with_capacity(P::LEN + 32);
+	let mut i = 0u32;
+	while raw.len() < P::LEN {
+		let block = codec::Encode::using_encoded(
+			&(b"pq-upgrade-placeholder", tag, who, i),
+			sp_core::hashing::blake2_256,
+		);
+		raw.extend_from_slice(&block);
+		i += 1;
+	}
+	raw.truncate(P::LEN);
+	P::from_slice(&raw).expect("`raw` has length `P::LEN`; qed")
+}
+
 /// Declares `Public`, `Pair`, `Signature` and `ProofOfPossession` types which are functionally
 /// equivalent to the corresponding types defined by `$module` but are new application-specific
 /// types whose identifier is `$key_type`.

@@ -56,6 +56,11 @@ sp-keystore = { default-features = true, workspace = true }
 sp-runtime = { default-features = true, workspace = true }
 thiserror = { workspace = true }
 
+[features]
+# Runs the tests for hybrid GRANDPA keys (`pq_switch_tests`) instead of the ed25519 ones. The client
+# follows the key type of `sp-consensus-grandpa`, so nodes need not enable it.
+pq-hybrid = ["sp-consensus-grandpa/pq-hybrid", "sp-keystore/hybrid-ed25519-ml-dsa-65"]
+
 [dev-dependencies]
 assert_matches = { workspace = true }
 finality-grandpa = { features = ["derive-codec", "test-helpers"], workspace = true, default-features = true }

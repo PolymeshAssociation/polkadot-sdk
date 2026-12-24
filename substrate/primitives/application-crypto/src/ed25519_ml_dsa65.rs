@@ -50,31 +50,9 @@ impl RuntimePublic for Public {
 		sp_io::crypto::ed25519_ml_dsa65_sign(key_type, self, msg.as_ref())
 	}
 
-	/// Verifies both halves over the RFC 10073 message representative: the ed25519 half with
-	/// `ed25519_verify`, the ML-DSA half with `ml_dsa65_verify_with_context` and `LABEL`.
+	/// Verifies both halves over the RFC 10073 message representative in one host call.
 	fn verify<M: AsRef<[u8]>>(&self, msg: &M, signature: &Self::Signature) -> bool {
-		let m_prime = sp_core::hybrid::message_representative(LABEL, msg.as_ref());
-		let public: &[u8] = self.as_ref();
-		let signature: &[u8] = signature.as_ref();
-		let (Ok(ed_public), Ok(ed_signature)) = (
-			sp_core::ed25519::Public::try_from(&public[..32]),
-			sp_core::ed25519::Signature::try_from(&signature[..64]),
-		) else {
-			return false;
-		};
-		let (Ok(pq_public), Ok(pq_signature)) = (
-			sp_core::ml_dsa65::Public::try_from(&public[32..]),
-			sp_core::ml_dsa65::Signature::try_from(&signature[64..]),
-		) else {
-			return false;
-		};
-		sp_io::crypto::ed25519_verify(&ed_signature, &m_prime, &ed_public) &&
-			sp_io::crypto::ml_dsa65_verify_with_context(
-				&pq_signature,
-				&m_prime,
-				LABEL.as_bytes(),
-				&pq_public,
-			)
+		sp_io::crypto::ed25519_ml_dsa65_verify(signature, msg.as_ref(), self)
 	}
 
 	fn generate_proof_of_possession(

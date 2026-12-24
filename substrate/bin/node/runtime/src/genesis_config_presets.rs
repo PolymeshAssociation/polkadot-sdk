@@ -196,12 +196,18 @@ pub fn well_known_including_eth_accounts() -> Vec<AccountId> {
 /// Helper function to generate stash, controller and session key from seed.
 ///
 /// Note: `//` is prepended internally.
+/// In the default build the hybrid GRANDPA key is the stash's placeholder, as after the upgrade
+/// that adds it; each validator sets its own with `set_keys`.
 pub fn authority_keys_from_seed(seed: &str) -> (AccountId, AccountId, SessionKeys) {
-	(
-		get_public_from_string_or_panic::<sr25519::Public>(&alloc::format!("{seed}//stash")).into(),
-		get_public_from_string_or_panic::<sr25519::Public>(seed).into(),
-		session_keys_from_seed(seed),
-	)
+	let stash: AccountId =
+		get_public_from_string_or_panic::<sr25519::Public>(&alloc::format!("{seed}//stash")).into();
+	#[allow(unused_mut)]
+	let mut keys = session_keys_from_seed(seed);
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+	{
+		keys.grandpa_pq = sp_consensus_grandpa::hybrid::placeholder(&codec::Encode::encode(&stash));
+	}
+	(stash, get_public_from_string_or_panic::<sr25519::Public>(seed).into(), keys)
 }
 
 pub fn session_keys(
@@ -213,7 +219,19 @@ pub fn session_keys(
 	beefy: BeefyId,
 	pq_seal: PqSealId,
 ) -> SessionKeys {
-	SessionKeys { grandpa, babe, im_online, authority_discovery, mixnet, beefy, pq_seal }
+	#[cfg(any(feature = "pq-hybrid", feature = "pq-fn-dsa"))]
+	return SessionKeys { grandpa, babe, im_online, authority_discovery, mixnet, beefy, pq_seal };
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+	SessionKeys {
+		grandpa,
+		babe,
+		im_online,
+		authority_discovery,
+		mixnet,
+		beefy,
+		pq_seal,
+		grandpa_pq: sp_consensus_grandpa::hybrid::placeholder(&[]),
+	}
 }
 
 /// We have this method as there is no straight forward way to convert the
@@ -221,7 +239,8 @@ pub fn session_keys(
 ///
 /// Note: `//` is prepended internally.
 pub fn session_keys_from_seed(seed: &str) -> SessionKeys {
-	session_keys(
+	#[allow(unused_mut)]
+	let mut keys = session_keys(
 		get_public_from_string_or_panic::<GrandpaId>(seed),
 		get_public_from_string_or_panic::<BabeId>(seed),
 		get_public_from_string_or_panic::<ImOnlineId>(seed),
@@ -229,5 +248,11 @@ pub fn session_keys_from_seed(seed: &str) -> SessionKeys {
 		get_public_from_string_or_panic::<MixnetId>(seed),
 		get_public_from_string_or_panic::<BeefyId>(seed),
 		get_public_from_string_or_panic::<PqSealId>(seed),
-	)
+	);
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+	{
+		keys.grandpa_pq =
+			get_public_from_string_or_panic::<sp_consensus_grandpa::hybrid::Public>(seed);
+	}
+	keys
 }

@@ -327,7 +327,7 @@ where
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 mod tests {
 	use super::*;
 	use sc_block_builder::BlockBuilderBuilder;

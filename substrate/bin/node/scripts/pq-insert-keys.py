@@ -51,14 +51,17 @@ else:
         spec = json.load(f)
 
 keys = spec["genesis"]["runtimeGenesis"]["patch"]["session"]["keys"][index][2]
-for name, key_type in [
-    ("grandpa", "gran"),
+# A hybrid GRANDPA key (1,984 B, or 929 B with FN-DSA-512) is filed under `grpq`; `grandpa_pq`
+# sits beside an ed25519 one.
+KEY_TYPES = [
+    ("grandpa", "grpq" if len(ss58_to_hex(keys["grandpa"])) > 2 + 64 else "gran"),
     ("babe", "babe"),
     ("im_online", "imon"),
     ("authority_discovery", "audi"),
     ("mixnet", "mixn"),
     ("beefy", "beef"),
-]:
+] + ([("grandpa_pq", "grpq")] if "grandpa_pq" in keys else [])
+for name, key_type in KEY_TYPES:
     for attempt in range(30):
         try:
             rpc("author_insertKey", [key_type, suri, ss58_to_hex(keys[name])])
@@ -70,14 +73,7 @@ for name, key_type in [
             time.sleep(1)
 
 # Verify every inserted key is present (author_hasKey takes the raw public hex).
-for name, key_type in [
-    ("grandpa", "gran"),
-    ("babe", "babe"),
-    ("im_online", "imon"),
-    ("authority_discovery", "audi"),
-    ("mixnet", "mixn"),
-    ("beefy", "beef"),
-]:
+for name, key_type in KEY_TYPES:
     assert rpc("author_hasKey", [ss58_to_hex(keys[name]), key_type]), f"{key_type} missing"
 # The spec's pq_seal key is the one the runtime expects; assert it is absent.
 pq_seal_hex = ss58_to_hex(spec["genesis"]["runtimeGenesis"]["patch"]["session"]["keys"][index][2]["pq_seal"])

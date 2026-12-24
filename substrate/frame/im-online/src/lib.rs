@@ -509,6 +509,9 @@ pub mod pallet {
 				}
 
 				// verify that the incoming (unverified) pubkey is actually an authority id
+				// TODO(PQC): `Keys` loads and decodes every authority id (1,952 B each) to
+				// index one, and the whole vec is in the storage proof. A per-index storage
+				// map would read and prove only the one id, at the cost of a migration.
 				let keys = Keys::<T>::get();
 				if keys.len() as u32 != heartbeat.validators_len {
 					return InvalidTransaction::Custom(INVALID_VALIDATORS_LEN).into();

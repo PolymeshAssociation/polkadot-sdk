@@ -31,11 +31,11 @@ static_assertions = { workspace = true, default-features = true }
 # pallet-asset-conversion: turn on "num-traits" feature
 node-primitives = { workspace = true }
 pallet-pq-seal = { workspace = true, default-features = false }
-pallet-grandpa = { workspace = true, default-features = false }
+pallet-grandpa = { workspace = true, default-features = false, features = ["hybrid-ed25519-ml-dsa-65"] }
 pallet-im-online = { workspace = true, default-features = false, features = ["ml-dsa-65"] }
-sp-consensus-grandpa = { workspace = true, default-features = false }
+sp-consensus-grandpa = { workspace = true, default-features = false, features = ["hybrid-ed25519-ml-dsa-65"] }
 sp-consensus-pq-seal = { workspace = true, default-features = false }
-sp-io = { workspace = true, default-features = false, features = ["ml-dsa-65", "fn-dsa-512"] }
+sp-io = { workspace = true, default-features = false, features = ["fn-dsa-512", "hybrid-ed25519-ml-dsa-65", "ml-dsa-65"] }
 pallet-example-mbm = { workspace = true }
 pallet-example-tasks = { workspace = true }
 polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
@@ -86,13 +86,22 @@ experimental = [
 	"pallet-example-tasks/experimental",
 ]
 metadata-hash = ["substrate-wasm-builder/metadata-hash"]
-# PQ PoC: shorter epochs, and FN-DSA-512 instead of ML-DSA-65 for the seal key.
+# PQ PoC: shorter epochs.
 fast-epochs = []
+# PQ PoC: hybrid ed25519 + ML-DSA-65 GRANDPA.
 pq-hybrid = ["sp-consensus-grandpa/pq-hybrid", "pallet-grandpa/pq-hybrid"]
-pq-fn-dsa = [
-	"pallet-pq-seal/fn-dsa",
+# PQ PoC: FN-DSA-512 instead of ML-DSA-65 for the seal, ImOnline and `grpq` keys; GRANDPA stays
+# ed25519.
+fn-dsa = [
+	"pallet-grandpa/hybrid-ed25519-fn-dsa-512",
 	"pallet-im-online/fn-dsa-512",
+	"pallet-pq-seal/fn-dsa",
+	"sp-consensus-grandpa/hybrid-ed25519-fn-dsa-512",
 	"sp-consensus-pq-seal/fn-dsa",
-	"sp-consensus-grandpa/pq-hybrid-fn-dsa",
+]
+# `fn-dsa`, and hybrid ed25519 + FN-DSA-512 GRANDPA.
+pq-fn-dsa = [
+	"fn-dsa",
 	"pallet-grandpa/pq-hybrid-fn-dsa",
+	"sp-consensus-grandpa/pq-hybrid-fn-dsa",
 ]

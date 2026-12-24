@@ -1017,6 +1017,21 @@ pub trait Crypto {
 		ml_dsa87::verify(sig, msg, pub_key)
 	}
 
+	/// Verify a `ML-DSA-87` post-quantum signature made with the FIPS 204 context `ctx` (at most
+	/// 255 bytes).
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_verify_with_context(
+		sig: PassPointerAndRead<&ml_dsa87::Signature, 4627>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		ctx: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ml_dsa87::Public, 2592>,
+	) -> bool {
+		ml_dsa87::verify_with_context(sig, msg, ctx, pub_key)
+	}
+
 	/// Verify a `FN-DSA-512` post-quantum signature made with the empty context.
 	///
 	/// Returns `true` when the verification was successful. Malformed keys or signatures return
@@ -1344,6 +1359,34 @@ pub trait Crypto {
 			.ed25519_fn_dsa512_sign(id, pub_key, msg)
 			.ok()
 			.flatten()
+	}
+
+	/// Verify an `Ed25519MlDsa65` hybrid signature over `msg`. Both halves verify over the RFC
+	/// 10073 message representative, the ML-DSA half with the scheme label as context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "hybrid-ed25519-ml-dsa-65")]
+	fn ed25519_ml_dsa65_verify(
+		sig: PassPointerAndRead<&ed25519_ml_dsa65::Signature, 3373>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ed25519_ml_dsa65::Public, 1984>,
+	) -> bool {
+		ed25519_ml_dsa65::verify(sig, msg, pub_key)
+	}
+
+	/// Verify an `Ed25519FnDsa512` hybrid signature over `msg`. Both halves verify over the RFC
+	/// 10073 message representative, the FN-DSA half with the scheme label as context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	fn ed25519_fn_dsa512_verify(
+		sig: PassPointerAndRead<&ed25519_fn_dsa512::Signature, 730>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&ed25519_fn_dsa512::Public, 929>,
+	) -> bool {
+		ed25519_fn_dsa512::verify(sig, msg, pub_key)
 	}
 
 	/// Returns all `FN-DSA-1024` public keys for the given key id from the keystore.
@@ -2641,6 +2684,21 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(feature = "ml-dsa-87")]
+	fn ml_dsa87_verify_with_context_host_function_works() {
+		let pair = sp_core::ml_dsa87::Pair::from_string("//Alice", None).unwrap();
+		let public = pair.public();
+		let sig = pair.sign_with_context(b"msg", b"LABEL");
+		assert!(crypto::ml_dsa87_verify_with_context(&sig, b"msg", b"LABEL", &public));
+		assert!(!crypto::ml_dsa87_verify_with_context(&sig, b"msg", b"", &public));
+		assert!(!crypto::ml_dsa87_verify_with_context(&sig, b"other", b"LABEL", &public));
+		assert!(!crypto::ml_dsa87_verify_with_context(&sig, b"msg", &[0u8; 256], &public));
+		let mut bad = sig;
+		bad.0[0] ^= 1;
+		assert!(!crypto::ml_dsa87_verify_with_context(&bad, b"msg", b"LABEL", &public));
+	}
+
+	#[test]
 	#[cfg(feature = "fn-dsa-512")]
 	fn fn_dsa512_host_functions_work() {
 		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
@@ -2714,6 +2772,9 @@ mod tests {
 			let mut bad = sig;
 			bad.0[0] ^= 1;
 			assert!(!sp_core::hybrid::ed25519_ml_dsa65::verify(&bad, b"msg", &public));
+			assert!(crypto::ed25519_ml_dsa65_verify(&sig, b"msg", &public));
+			assert!(!crypto::ed25519_ml_dsa65_verify(&sig, b"other", &public));
+			assert!(!crypto::ed25519_ml_dsa65_verify(&bad, b"msg", &public));
 		});
 	}
 
@@ -2733,6 +2794,9 @@ mod tests {
 			let mut bad = sig;
 			bad.0[0] ^= 1;
 			assert!(!sp_core::hybrid::ed25519_fn_dsa512::verify(&bad, b"msg", &public));
+			assert!(crypto::ed25519_fn_dsa512_verify(&sig, b"msg", &public));
+			assert!(!crypto::ed25519_fn_dsa512_verify(&sig, b"other", &public));
+			assert!(!crypto::ed25519_fn_dsa512_verify(&bad, b"msg", &public));
 		});
 	}
 

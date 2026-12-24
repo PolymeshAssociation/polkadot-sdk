@@ -126,8 +126,9 @@ where
 		if cfg!(feature = "pq-attack-unsealed") {
 			return Ok(());
 		}
-		let required = api.seal_required(at).map_err(api_error)?;
 		let pre = babe_pre_digest(header)?;
+		let (required, public) =
+			api.seal_key(at, *pre.slot(), pre.authority_index()).map_err(api_error)?;
 		let unsealed = |reason: String| {
 			if required {
 				Err(ConsensusError::CannotSign(reason))
@@ -136,9 +137,7 @@ where
 				Ok(())
 			}
 		};
-		let Some(public) =
-			api.seal_key(at, *pre.slot(), pre.authority_index()).map_err(api_error)?
-		else {
+		let Some(public) = public else {
 			return unsealed(format!("no seal key for authority {}", pre.authority_index()));
 		};
 		let payload = signing_payload(header.hash().as_ref());
@@ -253,23 +252,22 @@ where
 	if !api.has_api::<dyn PqSealApi<B>>(at).map_err(api_error)? {
 		return Ok(());
 	}
+	let pre = babe_pre_digest(header)?;
+	let (required, public) =
+		api.seal_key(at, *pre.slot(), pre.authority_index()).map_err(api_error)?;
 	let Some(signature) = signature else {
-		return if api.seal_required(at).map_err(api_error)? {
+		return if required {
 			Err(ConsensusError::ClientImport("block has no PQ seal".into()))
 		} else {
 			Ok(())
 		};
 	};
-	let pre = babe_pre_digest(header)?;
-	let public = api
-		.seal_key(at, *pre.slot(), pre.authority_index())
-		.map_err(api_error)?
-		.ok_or_else(|| {
-			ConsensusError::ClientImport(format!(
-				"no PQ seal key for authority {}",
-				pre.authority_index()
-			))
-		})?;
+	let public = public.ok_or_else(|| {
+		ConsensusError::ClientImport(format!(
+			"no PQ seal key for authority {}",
+			pre.authority_index()
+		))
+	})?;
 	let signature = AuthoritySignature::from_slice(signature)
 		.map_err(|_| ConsensusError::ClientImport("malformed PQ seal".into()))?;
 	let payload = signing_payload(header.hash().as_ref());
@@ -322,12 +320,12 @@ mod tests {
 
 	mock_impl_runtime_apis! {
 		impl PqSealApi<Block> for MockApi {
-			fn seal_key(&self, _slot: u64, authority_index: u32) -> Option<AuthorityId> {
-				(authority_index == 0).then(|| self.key.clone())
-			}
-
-			fn seal_required(&self) -> bool {
-				self.required
+			fn seal_key(
+				&self,
+				_slot: u64,
+				authority_index: u32,
+			) -> (bool, Option<AuthorityId>) {
+				(self.required, (authority_index == 0).then(|| self.key.clone()))
 			}
 		}
 	}

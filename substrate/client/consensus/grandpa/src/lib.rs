@@ -166,7 +166,9 @@ impl sc_client_db::PruningFilter for GrandpaPruningFilter {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "pq-hybrid"))]
+mod pq_switch_tests;
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 mod tests;
 
 /// A global communication input stream for commits and catch up messages. Not
@@ -492,14 +494,30 @@ where
 				&[],
 				CallContext::Offchain,
 			)
-			.and_then(|call_result| {
-				Decode::decode(&mut &call_result[..]).map_err(|err| {
-					ClientError::CallResultDecode(
-						"failed to decode GRANDPA authorities set proof",
-						err,
-					)
-				})
-			})
+			.and_then(|call_result| decode_genesis_authorities(&call_result))
+	}
+}
+
+/// Decodes the genesis authority list. With hybrid keys, a list that does not decode, which is an
+/// ed25519 one, gives the bootstrap set: one [`sp_consensus_grandpa::bootstrap_authority`] that
+/// never votes, replaced by the forced change of the switch to hybrid keys.
+pub(crate) fn decode_genesis_authorities(raw: &[u8]) -> Result<AuthorityList, ClientError> {
+	match AuthorityList::decode(&mut &raw[..]) {
+		Ok(list) => Ok(list),
+		Err(err) => match sp_consensus_grandpa::bootstrap_authority() {
+			Some(bootstrap) => {
+				info!(
+					target: LOG_TARGET,
+					"👴 Genesis GRANDPA authorities are not hybrid; holding the bootstrap set until \
+					 the switch to hybrid keys",
+				);
+				Ok(vec![(bootstrap, 1)])
+			},
+			None => Err(ClientError::CallResultDecode(
+				"failed to decode GRANDPA authorities set proof",
+				err,
+			)),
+		},
 	}
 }
 
@@ -587,6 +605,28 @@ where
 				Ok(authorities)
 			}
 		})?;
+
+	if persistent_data.authority_set.is_bootstrap() {
+		let hybrid_at_best = client
+			.executor()
+			.call(
+				chain_info.best_hash,
+				"GrandpaApi_grandpa_authorities",
+				&[],
+				CallContext::Offchain,
+			)
+			.ok()
+			.and_then(|raw| AuthorityList::decode(&mut &raw[..]).ok())
+			.is_some_and(|list| !list.is_empty());
+		if hybrid_at_best {
+			return Err(ClientError::Backend(format!(
+				"GRANDPA switched to hybrid keys at or below block #{} while this node did not \
+				 track hybrid GRANDPA; revert below the switch block with the previous binary, or \
+				 purge the database",
+				chain_info.best_number,
+			)));
+		}
+	}
 
 	let (voter_commands_tx, voter_commands_rx) =
 		tracing_unbounded("mpsc_grandpa_voter_command", 100_000);
@@ -718,6 +758,29 @@ pub struct GrandpaParams<Block: BlockT, C, N, S, SC, VR> {
 	pub offchain_tx_pool_factory: OffchainTransactionPoolFactory<Block>,
 }
 
+/// Voters a catch-up message is sized for in [`MAX_NOTIFICATION_SIZE`].
+pub const MAX_CATCH_UP_VOTERS: usize = 256;
+
+/// Upper bound on the encoded vote target: a block hash of at most 64 bytes and a block number of
+/// at most 16 bytes.
+const MAX_VOTE_TARGET_SIZE: usize = 80;
+
+/// Largest GRANDPA notification sent or accepted. At least 1 MiB, and enough for a catch-up message
+/// from [`MAX_CATCH_UP_VOTERS`] voters that each sent a prevote and a precommit and one
+/// equivocation of each.
+pub const MAX_NOTIFICATION_SIZE: u64 = {
+	let signed_vote = MAX_VOTE_TARGET_SIZE +
+		<AuthoritySignature as ByteArray>::LEN +
+		<AuthorityId as ByteArray>::LEN;
+	let catch_up = 4 * MAX_CATCH_UP_VOTERS * signed_vote + 1024;
+	let classical = 1024 * 1024;
+	if catch_up > classical {
+		catch_up as u64
+	} else {
+		classical as u64
+	}
+};
+
 /// Returns the configuration value to put in
 /// [`sc_network::config::FullNetworkConfiguration`].
 /// For standard protocol name see [`crate::protocol_standard_name`].
@@ -730,8 +793,7 @@ pub fn grandpa_peers_set_config<B: BlockT, N: NetworkBackend<B, <B as BlockT>::H
 	N::notification_config(
 		protocol_name,
 		grandpa_protocol_name::LEGACY_NAMES.iter().map(|&n| n.into()).collect(),
-		// Notifications reach ~256kiB in size at the time of writing on Kusama and Polkadot.
-		1024 * 1024,
+		MAX_NOTIFICATION_SIZE,
 		None,
 		sc_network::config::SetConfig {
 			in_peers: 0,

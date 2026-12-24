@@ -924,15 +924,14 @@ impl<Block: BlockT> Inner<Block> {
 			return Action::Discard(cost::UNKNOWN_VOTER);
 		}
 
-		if !sp_consensus_grandpa::check_message_signature(
+		if !sp_consensus_grandpa::is_valid_message_signature_with_buffer(
 			&full.message.message,
 			&full.message.id,
 			&full.message.signature,
 			full.round.0,
 			full.set_id.0,
-		)
-		.is_valid()
-		{
+			&mut Vec::new(),
+		) {
 			debug!(target: LOG_TARGET, "Bad message signature {}", full.message.id);
 			telemetry!(
 				self.config.telemetry;
@@ -1486,7 +1485,7 @@ impl<Block: BlockT> GossipValidator<Block> {
 		(action, broadcast_topics, peer_reply)
 	}
 
-	#[cfg(test)]
+	#[cfg(all(test, not(feature = "pq-hybrid")))]
 	fn inner(&self) -> &parking_lot::RwLock<Inner<Block>> {
 		&self.inner
 	}
@@ -1671,7 +1670,7 @@ pub(super) struct PeerReport {
 	pub cost_benefit: ReputationChange,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 mod tests {
 	use super::{super::NEIGHBOR_REBROADCAST_PERIOD, environment::SharedVoterSetState, *};
 	use crate::communication;

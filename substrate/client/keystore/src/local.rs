@@ -26,6 +26,7 @@ use sp_core::{
 };
 use sp_keystore::{Error as TraitError, Keystore, KeystorePtr};
 use std::{
+	any::{Any, TypeId},
 	collections::HashMap,
 	fs::{self, File},
 	io::Write,
@@ -108,7 +109,10 @@ impl LocalKeystore {
 	pub fn key_pair<Pair: AppPair>(
 		&self,
 		public: &<Pair as AppCrypto>::Public,
-	) -> Result<Option<Pair>> {
+	) -> Result<Option<Pair>>
+	where
+		Pair::Generic: Clone + Send + Sync + 'static,
+	{
 		self.0.read().key_pair::<Pair>(public)
 	}
 
@@ -122,7 +126,7 @@ impl LocalKeystore {
 			.unwrap_or_default()
 	}
 
-	fn generate_new<T: CorePair>(
+	fn generate_new<T: CorePair + Clone + Send + Sync + 'static>(
 		&self,
 		key_type: KeyTypeId,
 		seed: Option<&str>,
@@ -135,7 +139,7 @@ impl LocalKeystore {
 		Ok(pair.public())
 	}
 
-	fn sign<T: CorePair>(
+	fn sign<T: CorePair + Clone + Send + Sync + 'static>(
 		&self,
 		key_type: KeyTypeId,
 		public: &T::Public,
@@ -149,7 +153,7 @@ impl LocalKeystore {
 		Ok(signature)
 	}
 
-	fn vrf_sign<T: CorePair + VrfSecret>(
+	fn vrf_sign<T: CorePair + VrfSecret + Clone + Send + Sync + 'static>(
 		&self,
 		key_type: KeyTypeId,
 		public: &T::Public,
@@ -163,7 +167,7 @@ impl LocalKeystore {
 		Ok(sig)
 	}
 
-	fn vrf_pre_output<T: CorePair + VrfSecret>(
+	fn vrf_pre_output<T: CorePair + VrfSecret + Clone + Send + Sync + 'static>(
 		&self,
 		key_type: KeyTypeId,
 		public: &T::Public,
@@ -178,7 +182,9 @@ impl LocalKeystore {
 	}
 
 	sp_keystore::bls_experimental_enabled! {
-		fn generate_proof_of_possession<T: CorePair + ProofOfPossessionGenerator>(
+		fn generate_proof_of_possession<
+			T: CorePair + ProofOfPossessionGenerator + Clone + Send + Sync + 'static,
+		>(
 			&self,
 			key_type: KeyTypeId,
 			public: &T::Public,
@@ -668,6 +674,9 @@ impl Into<KeystorePtr> for LocalKeystore {
 	}
 }
 
+/// Cache key of a derived pair. Key type, pair type, raw public key and `blake2_256` of the phrase.
+type PairCacheKey = (KeyTypeId, TypeId, Vec<u8>, [u8; 32]);
+
 /// A local key store.
 ///
 /// Stores key pairs in a file system store + short lived key pairs in memory.
@@ -678,6 +687,8 @@ struct KeystoreInner {
 	/// Map over `(KeyTypeId, Raw public key)` -> `Key phrase/seed`
 	additional: HashMap<(KeyTypeId, Vec<u8>), String>,
 	password: Option<SecretString>,
+	/// Pairs derived from their phrase, by [`PairCacheKey`], kept for the lifetime of this store.
+	pairs: RwLock<HashMap<PairCacheKey, Box<dyn Any + Send + Sync>>>,
 }
 
 impl KeystoreInner {
@@ -688,7 +699,12 @@ impl KeystoreInner {
 		let path = path.into();
 		fs::create_dir_all(&path)?;
 
-		Ok(Self { path: Some(path), additional: HashMap::new(), password })
+		Ok(Self {
+			path: Some(path),
+			additional: HashMap::new(),
+			password,
+			pairs: RwLock::new(HashMap::new()),
+		})
 	}
 
 	/// Get the password for this store.
@@ -698,7 +714,40 @@ impl KeystoreInner {
 
 	/// Create a new in-memory store.
 	fn new_in_memory() -> Self {
-		Self { path: None, additional: HashMap::new(), password: None }
+		Self {
+			path: None,
+			additional: HashMap::new(),
+			password: None,
+			pairs: RwLock::new(HashMap::new()),
+		}
+	}
+
+	fn pair_cache_key<Pair: CorePair + 'static>(
+		key_type: KeyTypeId,
+		public: &[u8],
+		phrase: &str,
+	) -> PairCacheKey {
+		(
+			key_type,
+			TypeId::of::<Pair>(),
+			public.to_vec(),
+			sp_core::hashing::blake2_256(phrase.as_bytes()),
+		)
+	}
+
+	fn cached_pair<Pair: CorePair + Clone + Send + Sync + 'static>(
+		&self,
+		key: &PairCacheKey,
+	) -> Option<Pair> {
+		self.pairs.read().get(key).and_then(|pair| pair.downcast_ref::<Pair>().cloned())
+	}
+
+	fn cache_pair<Pair: CorePair + Clone + Send + Sync + 'static>(
+		&self,
+		key: PairCacheKey,
+		pair: &Pair,
+	) {
+		self.pairs.write().insert(key, Box::new(pair.clone()));
 	}
 
 	/// Get the key phrase for the given public key and key type from the in-memory store.
@@ -710,7 +759,7 @@ impl KeystoreInner {
 	/// Insert the given public/private key pair with the given key type.
 	///
 	/// Does not place it into the file system store.
-	fn insert_ephemeral_pair<Pair: CorePair>(
+	fn insert_ephemeral_pair<Pair: CorePair + Clone + Send + Sync + 'static>(
 		&mut self,
 		pair: &Pair,
 		seed: &str,
@@ -718,6 +767,8 @@ impl KeystoreInner {
 	) {
 		let key = (key_type, pair.public().to_raw_vec());
 		self.additional.insert(key, seed.into());
+		let cache_key = Self::pair_cache_key::<Pair>(key_type, pair.public().as_slice(), seed);
+		self.cache_pair(cache_key, pair);
 	}
 
 	/// Insert a new key with anonymous crypto.
@@ -735,13 +786,18 @@ impl KeystoreInner {
 	///
 	/// Places it into the file system store, if a path is configured. Otherwise insert
 	/// it into the memory cache only.
-	fn generate_by_type<Pair: CorePair>(&mut self, key_type: KeyTypeId) -> Result<Pair> {
+	fn generate_by_type<Pair: CorePair + Clone + Send + Sync + 'static>(
+		&mut self,
+		key_type: KeyTypeId,
+	) -> Result<Pair> {
 		let (pair, phrase, _) = Pair::generate_with_phrase(self.password());
 		if let Some(path) = self.key_file_path(pair.public().as_slice(), key_type) {
 			Self::write_key_file(path, &phrase, pair.public().as_slice())?;
 		} else {
 			self.insert_ephemeral_pair(&pair, &phrase, key_type);
 		}
+		let cache_key = Self::pair_cache_key::<Pair>(key_type, pair.public().as_slice(), &phrase);
+		self.cache_pair(cache_key, &pair);
 
 		Ok(pair)
 	}
@@ -795,7 +851,7 @@ impl KeystoreInner {
 	/// Create a new key from seed.
 	///
 	/// Does not place it into the file system store.
-	fn insert_ephemeral_from_seed_by_type<Pair: CorePair>(
+	fn insert_ephemeral_from_seed_by_type<Pair: CorePair + Clone + Send + Sync + 'static>(
 		&mut self,
 		seed: &str,
 		key_type: KeyTypeId,
@@ -830,7 +886,7 @@ impl KeystoreInner {
 	}
 
 	/// Get a key pair for the given public key and key type.
-	fn key_pair_by_type<Pair: CorePair>(
+	fn key_pair_by_type<Pair: CorePair + Clone + Send + Sync + 'static>(
 		&self,
 		public: &Pair::Public,
 		key_type: KeyTypeId,
@@ -841,9 +897,15 @@ impl KeystoreInner {
 			return Ok(None);
 		};
 
+		let cache_key = Self::pair_cache_key::<Pair>(key_type, public.as_slice(), &phrase);
+		if let Some(pair) = self.cached_pair::<Pair>(&cache_key) {
+			return Ok(Some(pair));
+		}
+
 		let pair = Pair::from_string(&phrase, self.password()).map_err(|_| Error::InvalidPhrase)?;
 
 		if &pair.public() == public {
+			self.cache_pair(cache_key, &pair);
 			Ok(Some(pair))
 		} else {
 			Err(Error::PublicKeyMismatch)
@@ -924,7 +986,10 @@ impl KeystoreInner {
 	pub fn key_pair<Pair: AppPair>(
 		&self,
 		public: &<Pair as AppCrypto>::Public,
-	) -> Result<Option<Pair>> {
+	) -> Result<Option<Pair>>
+	where
+		Pair::Generic: Clone + Send + Sync + 'static,
+	{
 		self.key_pair_by_type::<Pair::Generic>(IsWrappedBy::from_ref(public), Pair::ID)
 			.map(|v| v.map(Into::into))
 	}
@@ -941,7 +1006,10 @@ mod tests {
 	const TEST_KEY_TYPE: KeyTypeId = KeyTypeId(*b"test");
 
 	impl KeystoreInner {
-		fn insert_ephemeral_from_seed<Pair: AppPair>(&mut self, seed: &str) -> Result<Pair> {
+		fn insert_ephemeral_from_seed<Pair: AppPair>(&mut self, seed: &str) -> Result<Pair>
+		where
+			Pair::Generic: Clone + Send + Sync + 'static,
+		{
 			self.insert_ephemeral_from_seed_by_type::<Pair::Generic>(seed, Pair::ID)
 				.map(Into::into)
 		}
@@ -952,9 +1020,33 @@ mod tests {
 			})
 		}
 
-		fn generate<Pair: AppPair>(&mut self) -> Result<Pair> {
+		fn generate<Pair: AppPair>(&mut self) -> Result<Pair>
+		where
+			Pair::Generic: Clone + Send + Sync + 'static,
+		{
 			self.generate_by_type::<Pair::Generic>(Pair::ID).map(Into::into)
 		}
+	}
+
+	#[test]
+	fn replaced_key_file_phrase_is_not_served_from_the_pair_cache() {
+		let temp_dir = TempDir::new().unwrap();
+		let store = LocalKeystore::open(temp_dir.path(), None).unwrap();
+		let public = store.sr25519_generate_new(TEST_KEY_TYPE, None).unwrap();
+		let sig = store.sr25519_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(sr25519::Pair::verify(&sig, b"msg", &public));
+
+		// A replaced key file phrase misses the cache and fails to derive.
+		let files: Vec<_> =
+			fs::read_dir(temp_dir.path()).unwrap().map(|e| e.unwrap().path()).collect();
+		assert_eq!(files.len(), 1);
+		let original = fs::read(&files[0]).unwrap();
+		fs::write(&files[0], b"\"not a valid suri\"").unwrap();
+		assert!(store.sr25519_sign(TEST_KEY_TYPE, &public, b"msg").is_err());
+
+		fs::write(&files[0], &original).unwrap();
+		let sig = store.sr25519_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(sr25519::Pair::verify(&sig, b"msg", &public));
 	}
 
 	#[test]
@@ -964,6 +1056,9 @@ mod tests {
 		let store = LocalKeystore::in_memory();
 		let public = store.ml_dsa65_generate_new(TEST_KEY_TYPE, None).unwrap();
 		assert_eq!(store.ml_dsa65_public_keys(TEST_KEY_TYPE), vec![public]);
+		let sig = store.ml_dsa65_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
+		assert!(ml_dsa65::Pair::verify(&sig, b"msg", &public));
+		// The second signature comes from the cached pair and verifies too.
 		let sig = store.ml_dsa65_sign(TEST_KEY_TYPE, &public, b"msg").unwrap().unwrap();
 		assert!(ml_dsa65::Pair::verify(&sig, b"msg", &public));
 

@@ -13102,6 +13102,7 @@ dependencies = [
  "sp-core 40.0.0",
  "sp-io 45.0.0",
  "sp-keyring",
+ "sp-keystore 0.46.0",
  "sp-runtime 46.0.0",
  "sp-session",
  "sp-staking",
@@ -13642,6 +13643,7 @@ dependencies = [
 name = "pallet-pq-seal"
 version = "0.1.0"
 dependencies = [
+ "frame-benchmarking",
  "frame-support",
  "frame-system",
  "pallet-session",
@@ -13652,6 +13654,7 @@ dependencies = [
  "sp-consensus-pq-seal",
  "sp-core 40.0.0",
  "sp-io 45.0.0",
+ "sp-keystore 0.46.0",
  "sp-runtime 46.0.0",
  "sp-session",
  "sp-staking",

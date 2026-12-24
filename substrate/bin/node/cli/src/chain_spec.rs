@@ -331,20 +331,24 @@ pub fn testnet_genesis_patch(
 			"keys": initial_authorities
 			.iter()
 			.map(|x| {
-				(
-					x.0.clone(),
-					// stash account is controller
-					x.0.clone(),
-					session_keys_json(
-						x.2.clone(),
-						x.3.clone(),
-						x.4.clone(),
-						x.5.clone(),
-						x.6.clone(),
-						x.7.clone(),
-						x.8.clone(),
-					)
-				)
+				#[allow(unused_mut)]
+				let mut keys = session_keys_json(
+					x.2.clone(),
+					x.3.clone(),
+					x.4.clone(),
+					x.5.clone(),
+					x.6.clone(),
+					x.7.clone(),
+					x.8.clone(),
+				);
+				#[cfg(not(any(feature = "pq-hybrid", feature = "pq-fn-dsa")))]
+				{
+					keys["grandpa_pq"] = serde_json::json!(
+						sp_consensus_grandpa::hybrid::placeholder(&codec::Encode::encode(&x.0))
+					);
+				}
+				// stash account is controller
+				(x.0.clone(), x.0.clone(), keys)
 			})
 			.collect::<Vec<_>>()
 		},

@@ -62,15 +62,7 @@ pub fn ferdie() -> AccountId {
 ///
 /// Function will panic when invalid string is provided.
 pub fn session_keys_from_seed(seed: &str) -> SessionKeys {
-	SessionKeys {
-		grandpa: get_public_from_string_or_panic::<sp_consensus_grandpa::AuthorityId>(seed),
-		babe: get_public_from_string_or_panic::<sr25519::Public>(seed).into(),
-		im_online: get_public_from_string_or_panic::<kitchensink_runtime::ImOnlineId>(seed),
-		authority_discovery: get_public_from_string_or_panic::<sr25519::Public>(seed).into(),
-		mixnet: get_public_from_string_or_panic::<sr25519::Public>(seed).into(),
-		beefy: get_public_from_string_or_panic::<ecdsa::Public>(seed).into(),
-		pq_seal: get_public_from_string_or_panic::<sp_consensus_pq_seal::AuthorityId>(seed),
-	}
+	kitchensink_runtime::genesis_config_presets::session_keys_from_seed(seed)
 }
 
 /// Returns transaction extra.

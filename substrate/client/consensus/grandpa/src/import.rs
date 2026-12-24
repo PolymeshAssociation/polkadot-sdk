@@ -325,11 +325,24 @@ where
 		}
 
 		let number = *(block.header.number());
-		let maybe_change = self.check_new_change(&block.header, hash);
+		let mut maybe_change = self.check_new_change(&block.header, hash);
 
 		// returns a function for checking whether a block is a descendent of another
 		// consistent with querying client directly after importing the block.
 		let parent_hash = *block.header.parent_hash();
+
+		// With hybrid keys, a forced change with delay 0 gets set id `current_set_id(parent) + 1`,
+		// and one equal to the current set id and authorities is dropped.
+		let forced_set_id = match &maybe_change {
+			Some(change)
+				if sp_consensus_grandpa::HYBRID &&
+					matches!(change.delay_kind, DelayKind::Best { .. }) &&
+					change.delay.is_zero() =>
+			{
+				Some(self.current_set_id(parent_hash)? + 1)
+			},
+			_ => None,
+		};
 		let is_descendent_of = is_descendent_of(&*self.inner, Some((hash, parent_hash)));
 
 		let mut guard = InnerGuard { guard: Some(self.authority_set.inner_locked()), old: None };
@@ -338,6 +351,19 @@ where
 		// of a forced change block.
 		let mut do_pause = false;
 
+		if let (Some(set_id), Some(change)) = (forced_set_id, &maybe_change) {
+			let current = guard.as_mut();
+			if current.set_id == set_id && current.current_authorities == change.next_authorities {
+				debug!(
+					target: LOG_TARGET,
+					"Ignoring forced change at block {:?}: set {} already has these authorities",
+					(&number, &hash),
+					set_id,
+				);
+				maybe_change = None;
+			}
+		}
+
 		// add any pending changes.
 		if let Some(change) = maybe_change {
 			let old = guard.as_mut().clone();
@@ -345,6 +371,10 @@ where
 
 			if let DelayKind::Best { .. } = change.delay_kind {
 				do_pause = true;
+			}
+
+			if let Some(set_id) = forced_set_id {
+				guard.as_mut().set_id = set_id - 1;
 			}
 
 			guard
@@ -830,6 +860,12 @@ where
 			// meantime we'll just drop the justification, since this is only used for BEEFY which
 			// is still WIP.
 			return Ok(());
+		}
+
+		if self.authority_set.is_bootstrap() {
+			return Err(ConsensusError::ClientImport(
+				"no GRANDPA justification is valid before the switch to hybrid keys".into(),
+			));
 		}
 
 		let justification = GrandpaJustification::decode_and_verify_finalizes(

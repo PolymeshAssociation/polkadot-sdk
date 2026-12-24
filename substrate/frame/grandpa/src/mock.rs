@@ -35,12 +35,10 @@ use frame_support::{
 use pallet_session::historical as pallet_session_historical;
 use sp_consensus_grandpa::{AuthorityPair, RoundNumber, SetId, GRANDPA_ENGINE_ID};
 use sp_core::{ConstBool, Pair as _, H256};
+use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
 use sp_runtime::{
-	curve::PiecewiseLinear,
-	impl_opaque_keys,
-	testing::{TestXt, UintAuthorityId},
-	traits::OpaqueKeys,
-	BuildStorage, DigestItem, Perbill,
+	curve::PiecewiseLinear, impl_opaque_keys, testing::TestXt, traits::OpaqueKeys, BuildStorage,
+	DigestItem, Perbill,
 };
 use sp_staking::{EraIndex, SessionIndex};
 
@@ -215,7 +213,19 @@ pub fn grandpa_log(log: ConsensusLog<u64>) -> DigestItem {
 
 pub fn to_authorities(vec: Vec<(u64, u64)>) -> AuthorityList {
 	vec.into_iter()
-		.map(|(id, weight)| (UintAuthorityId(id).to_public_key::<AuthorityId>(), weight))
+		.enumerate()
+		.map(|(i, (_, weight))| {
+			let name = match i {
+				0 => "Alice",
+				1 => "Bob",
+				2 => "Charlie",
+				3 => "Dave",
+				4 => "Eve",
+				5 => "Ferdie",
+				_ => &format!("validator_{}", i),
+			};
+			(pair(name).public(), weight)
+		})
 		.collect()
 }
 
@@ -284,7 +294,9 @@ pub fn new_test_ext_raw_authorities(authorities: AuthorityList) -> sp_io::TestEx
 
 	staking_config.assimilate_storage(&mut t).unwrap();
 
-	t.into()
+	let mut ext: sp_io::TestExternalities = t.into();
+	ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+	ext
 }
 
 pub fn start_session(session_index: SessionIndex) {

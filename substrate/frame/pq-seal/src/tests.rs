@@ -45,6 +45,16 @@ fn new_test_ext() -> sp_io::TestExternalities {
 	ext
 }
 
+/// `new_test_ext` with an in-memory keystore.
+#[cfg(feature = "runtime-benchmarks")]
+pub(crate) fn new_bench_ext() -> sp_io::TestExternalities {
+	let mut ext = new_test_ext();
+	ext.register_extension(sp_keystore::KeystoreExt::new(
+		sp_keystore::testing::MemoryKeystore::new(),
+	));
+	ext
+}
+
 fn session(keys: &[(u64, AuthorityId)]) -> impl Iterator<Item = (&u64, AuthorityId)> {
 	keys.iter().map(|(a, k)| (a, k.clone()))
 }

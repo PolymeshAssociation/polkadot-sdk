@@ -394,7 +394,30 @@ where
 			if *header.number() == beefy_genesis {
 				// We've reached BEEFY genesis, initialize voter here.
 				let genesis_set =
-					expect_validator_set(runtime.as_ref(), backend.as_ref(), &header).await?;
+					match expect_validator_set(runtime.as_ref(), backend.as_ref(), &header).await {
+						Ok(set) => set,
+						// The state at BEEFY genesis is pruned and no set change sits at or below
+						// it. Voting starts at the oldest session found on the way.
+						Err(_) if !sessions.is_empty() => {
+							warn!(
+								target: LOG_TARGET,
+								"🥩 No validator set at BEEFY genesis block {:?}. Starting voting \
+								rounds at block {:?}, the oldest session boundary up to best \
+								GRANDPA.",
+								beefy_genesis,
+								sessions[0].session_start(),
+							);
+							break PersistedState::checked_new(
+								best_grandpa,
+								Zero::zero(),
+								sessions,
+								min_block_delta,
+								beefy_genesis,
+							)
+							.ok_or_else(|| Error::Backend("Invalid BEEFY chain".into()))?;
+						},
+						Err(err) => return Err(err),
+					};
 				info!(
 					target: LOG_TARGET,
 					"🥩 Loading BEEFY voter state from genesis on what appears to be first startup. \

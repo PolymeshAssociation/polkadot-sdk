@@ -1293,6 +1293,60 @@ async fn should_initialize_voter_at_custom_genesis_when_state_unavailable() {
 }
 
 #[tokio::test]
+async fn should_initialize_voter_at_oldest_session_when_genesis_state_unavailable() {
+	let keys = &[BeefyKeyring::Alice];
+	let validator_set = ValidatorSet::new(make_beefy_ids(keys), 0).unwrap();
+	let mut net = BeefyTestNet::new(1);
+	let backend = net.peer(0).client().as_backend();
+	// pallet genesis is block 1, with no `AuthorityChange` digest at or below it
+	let mut api = TestApi::new(1, &validator_set, GOOD_MMR_ROOT);
+	// simulate pruned runtime state at every block
+	api.validator_set = None;
+
+	// push 30 blocks with `AuthorityChange` digests every 5 blocks
+	let hashes = net.generate_blocks_and_sync(30, 5, &validator_set, false).await;
+	let finality = net.peer(0).client().as_client().finality_notification_stream();
+	let mut finality_notifications = start_finality_worker(finality);
+	// finalize 30 without justifications
+	net.peer(0).client().as_client().finalize_block(hashes[30], None).unwrap();
+
+	let persisted_state =
+		voter_init_setup(&mut net, &mut finality_notifications, &api).await.unwrap();
+
+	// the genesis session is skipped, the oldest session found starts at block 5
+	let starts: Vec<_> = persisted_state
+		.voting_oracle()
+		.sessions()
+		.iter()
+		.map(|s| s.session_start())
+		.collect();
+	assert_eq!(starts, vec![5, 10, 15, 20, 25, 30]);
+	assert_eq!(persisted_state.best_beefy(), 0);
+	assert_eq!(persisted_state.best_grandpa_number(), 30);
+	assert_eq!(persisted_state.voting_oracle().voting_target(), Some(5));
+
+	assert!(verify_persisted_version(&*backend));
+	assert_eq!(load_persistent(&*backend).unwrap().unwrap(), persisted_state);
+}
+
+#[tokio::test]
+async fn should_fail_voter_init_when_genesis_state_unavailable_and_no_session_found() {
+	let keys = &[BeefyKeyring::Alice];
+	let validator_set = ValidatorSet::new(make_beefy_ids(keys), 0).unwrap();
+	let mut net = BeefyTestNet::new(1);
+	let mut api = TestApi::new(1, &validator_set, GOOD_MMR_ROOT);
+	api.validator_set = None;
+
+	// push 4 blocks with no `AuthorityChange` digest
+	let hashes = net.generate_blocks_and_sync(4, 10, &validator_set, false).await;
+	let finality = net.peer(0).client().as_client().finality_notification_stream();
+	let mut finality_notifications = start_finality_worker(finality);
+	net.peer(0).client().as_client().finalize_block(hashes[4], None).unwrap();
+
+	assert!(voter_init_setup(&mut net, &mut finality_notifications, &api).await.is_err());
+}
+
+#[tokio::test]
 async fn should_catch_up_when_loading_saved_voter_state() {
 	let keys = &[BeefyKeyring::Alice];
 	let validator_set = ValidatorSet::new(make_beefy_ids(keys), 0).unwrap();

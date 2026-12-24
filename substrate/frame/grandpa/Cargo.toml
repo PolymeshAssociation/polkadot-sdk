@@ -17,6 +17,7 @@ targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
 codec = { features = ["derive"], workspace = true }
+finality-grandpa = { features = ["derive-codec"], optional = true, workspace = true }
 frame-benchmarking = { optional = true, workspace = true }
 frame-support = { workspace = true }
 frame-system = { workspace = true }
@@ -42,12 +43,14 @@ pallet-staking = { default-features = true, workspace = true }
 pallet-staking-reward-curve = { default-features = true, workspace = true }
 pallet-timestamp = { default-features = true, workspace = true }
 sp-keyring = { default-features = true, workspace = true }
+sp-keystore = { features = ["std"], workspace = true }
 sp-tracing = { default-features = true, workspace = true }
 
 [features]
 default = ["std"]
 std = [
 	"codec/std",
+	"finality-grandpa?/std",
 	"frame-benchmarking?/std",
 	"frame-support/std",
 	"frame-system/std",
@@ -64,6 +67,7 @@ std = [
 	"sp-staking/std",
 ]
 runtime-benchmarks = [
+	"dep:finality-grandpa",
 	"frame-benchmarking/runtime-benchmarks",
 	"frame-election-provider-support/runtime-benchmarks",
 	"frame-support/runtime-benchmarks",
@@ -89,6 +93,9 @@ try-runtime = [
 	"sp-runtime/try-runtime",
 ]
 
+# `HybridKeyHandler` for the `grpq` key, keeping ed25519 GRANDPA. With both, the key is FN-DSA.
+hybrid-ed25519-ml-dsa-65 = ["sp-consensus-grandpa/hybrid-ed25519-ml-dsa-65"]
+hybrid-ed25519-fn-dsa-512 = ["sp-consensus-grandpa/hybrid-ed25519-fn-dsa-512"]
 # Hybrid GRANDPA signatures (PoC). At most one is enabled.
-pq-hybrid = ["sp-consensus-grandpa/pq-hybrid"]
-pq-hybrid-fn-dsa = ["sp-consensus-grandpa/pq-hybrid-fn-dsa"]
+pq-hybrid = ["hybrid-ed25519-ml-dsa-65", "sp-consensus-grandpa/pq-hybrid"]
+pq-hybrid-fn-dsa = ["hybrid-ed25519-fn-dsa-512", "sp-consensus-grandpa/pq-hybrid-fn-dsa"]

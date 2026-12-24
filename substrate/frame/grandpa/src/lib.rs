@@ -58,15 +58,14 @@ mod default_weights;
 mod equivocation;
 pub mod migrations;
 
-#[cfg(all(
-	any(feature = "runtime-benchmarks", test),
-	not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))
-))]
+#[cfg(any(feature = "runtime-benchmarks", test))]
 mod benchmarking;
 #[cfg(all(feature = "std", test, any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 mod hybrid_tests;
 #[cfg(all(feature = "std", test))]
 mod mock;
+#[cfg(all(feature = "std", test, any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
+mod pq_switch_tests;
 #[cfg(all(feature = "std", test, not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))))]
 mod tests;
 
@@ -272,7 +271,7 @@ pub mod pallet {
 	}
 
 	#[pallet::event]
-	#[pallet::generate_deposit(fn deposit_event)]
+	#[pallet::generate_deposit(pub(crate) fn deposit_event)]
 	pub enum Event {
 		/// New authority set has been applied.
 		NewAuthorities { authority_set: AuthorityList },
@@ -280,6 +279,9 @@ pub mod pallet {
 		Paused,
 		/// Current authority set has been resumed.
 		Resumed,
+		/// The switch to hybrid GRANDPA keys moved to `session`, since a queued validator still
+		/// holds its placeholder key.
+		PqSwitchPostponed { session: SessionIndex },
 	}
 
 	#[pallet::error]
@@ -347,6 +349,11 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type Authorities<T: Config> =
 		StorageValue<_, BoundedAuthorityList<T::MaxAuthorities>, ValueQuery>;
+
+	/// Session at whose first block the authority set moves to the validators' hybrid keys by a
+	/// forced change. Set by [`crate::migrations::SwitchToHybrid`].
+	#[pallet::storage]
+	pub type PqSwitchSession<T: Config> = StorageValue<_, SessionIndex>;
 
 	#[derive(frame_support::DefaultNoBound)]
 	#[pallet::genesis_config]
@@ -600,6 +607,70 @@ impl<T: Config> sp_runtime::BoundToRuntimeAppPublic for Pallet<T> {
 	type Public = AuthorityId;
 }
 
+#[cfg(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+impl<T: Config + pallet_session::Config> Pallet<T> {
+	/// Gate for the session change while [`PqSwitchSession`] is set. Before the switch session it
+	/// records the session for the current set id, postpones the switch by one session when a
+	/// queued validator holds its placeholder key, and returns `true`. At the switch session it
+	/// clears [`PqSwitchSession`], marks the set stalled with delay 0 and the parent block as
+	/// median, and returns `false`, so the forced change follows.
+	fn wait_for_pq_switch<'a, I: 'a>(mut queued_validators: I) -> bool
+	where
+		I: Iterator<Item = (&'a T::AccountId, AuthorityId)>,
+	{
+		use sp_runtime::traits::{One, Saturating};
+
+		let Some(switch) = PqSwitchSession::<T>::get() else { return false };
+		let session_index = pallet_session::Pallet::<T>::current_index();
+		if session_index < switch {
+			if session_index + 1 == switch &&
+				queued_validators.any(|(who, key)| {
+					key == sp_consensus_grandpa::hybrid::placeholder(&who.encode())
+				}) {
+				PqSwitchSession::<T>::put(switch + 1);
+				Self::deposit_event(Event::PqSwitchPostponed { session: switch + 1 });
+			}
+			SetIdSession::<T>::insert(CurrentSetId::<T>::get(), &session_index);
+			return true;
+		}
+		PqSwitchSession::<T>::kill();
+		let parent = frame_system::Pallet::<T>::block_number().saturating_sub(One::one());
+		Stalled::<T>::put((BlockNumberFor::<T>::zero(), parent));
+		false
+	}
+}
+
+/// Session handler for the hybrid `grpq` key that a runtime with ed25519 GRANDPA carries ahead of
+/// the switch to hybrid GRANDPA. Stores nothing.
+#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+pub struct HybridKeyHandler<AccountId>(core::marker::PhantomData<AccountId>);
+
+#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+impl<AccountId> sp_runtime::BoundToRuntimeAppPublic for HybridKeyHandler<AccountId> {
+	type Public = sp_consensus_grandpa::hybrid::Public;
+}
+
+#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+impl<AccountId> OneSessionHandler<AccountId> for HybridKeyHandler<AccountId> {
+	type Key = sp_consensus_grandpa::hybrid::Public;
+
+	fn on_genesis_session<'a, I: 'a>(_validators: I)
+	where
+		I: Iterator<Item = (&'a AccountId, Self::Key)>,
+		AccountId: 'a,
+	{
+	}
+
+	fn on_new_session<'a, I: 'a>(_changed: bool, _validators: I, _queued_validators: I)
+	where
+		I: Iterator<Item = (&'a AccountId, Self::Key)>,
+		AccountId: 'a,
+	{
+	}
+
+	fn on_disabled(_validator_index: u32) {}
+}
+
 impl<T: Config> OneSessionHandler<T::AccountId> for Pallet<T>
 where
 	T: pallet_session::Config,
@@ -614,10 +685,17 @@ where
 		Self::initialize(authorities);
 	}
 
-	fn on_new_session<'a, I: 'a>(changed: bool, validators: I, _queued_validators: I)
+	fn on_new_session<'a, I: 'a>(changed: bool, validators: I, queued_validators: I)
 	where
 		I: Iterator<Item = (&'a T::AccountId, AuthorityId)>,
 	{
+		#[cfg(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+		if Self::wait_for_pq_switch(queued_validators) {
+			return;
+		}
+		#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
+		let _ = queued_validators;
+
 		let mut current_set_id = CurrentSetId::<T>::get();
 
 		// Always issue a change if `session` says that the validators have changed.

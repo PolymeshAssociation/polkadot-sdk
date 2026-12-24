@@ -39,28 +39,63 @@ pub const CLIENT_LOG_TARGET: &str = "grandpa";
 /// The log target to be used by runtime code.
 pub const RUNTIME_LOG_TARGET: &str = "runtime::grandpa";
 
+/// Key type of the hybrid GRANDPA key.
+pub const GRANDPA_PQ: sp_core::crypto::KeyTypeId = sp_core::crypto::KeyTypeId(*b"grpq");
+
 /// Key type for GRANDPA module.
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
 pub const KEY_TYPE: sp_core::crypto::KeyTypeId = sp_application_crypto::key_types::GRANDPA;
 
-#[cfg(all(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
-compile_error!("enable at most one of `pq-hybrid` and `pq-hybrid-fn-dsa`");
+/// Key type for GRANDPA module.
+#[cfg(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+pub const KEY_TYPE: sp_core::crypto::KeyTypeId = GRANDPA_PQ;
 
-#[cfg(all(not(feature = "pq-hybrid"), not(feature = "pq-hybrid-fn-dsa")))]
-mod app {
+#[cfg(all(feature = "pq-hybrid", feature = "hybrid-ed25519-fn-dsa-512"))]
+compile_error!("`pq-hybrid` excludes `pq-hybrid-fn-dsa` and `hybrid-ed25519-fn-dsa-512`");
+
+/// Ed25519 GRANDPA keys under `gran`.
+pub mod classical {
 	use sp_application_crypto::{app_crypto, ed25519, key_types::GRANDPA};
 	app_crypto!(ed25519, GRANDPA);
 }
 
-#[cfg(feature = "pq-hybrid")]
-mod app {
-	use sp_application_crypto::{app_crypto, ed25519_ml_dsa65, key_types::GRANDPA};
-	app_crypto!(ed25519_ml_dsa65, GRANDPA);
+/// Hybrid GRANDPA keys under `grpq`: ed25519 + ML-DSA-65, or ed25519 + FN-DSA-512 with
+/// `hybrid-ed25519-fn-dsa-512` (RFC 10073).
+#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+pub mod hybrid {
+	#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+	use sp_application_crypto::ed25519_fn_dsa512 as scheme;
+	#[cfg(not(feature = "hybrid-ed25519-fn-dsa-512"))]
+	use sp_application_crypto::ed25519_ml_dsa65 as scheme;
+
+	sp_application_crypto::app_crypto!(scheme, super::GRANDPA_PQ);
+
+	/// Key that a runtime upgrade puts in the validator `who`'s `grpq` slot before it sets its
+	/// own. `who` is the encoded validator id.
+	pub fn placeholder(who: &[u8]) -> Public {
+		sp_application_crypto::placeholder_public(&super::GRANDPA_PQ.0, who)
+	}
+
+	/// The only authority of the set a node holds before the switch to hybrid GRANDPA.
+	pub fn bootstrap_authority() -> Public {
+		sp_application_crypto::placeholder_public(b"boot", b"grandpa")
+	}
 }
 
-#[cfg(feature = "pq-hybrid-fn-dsa")]
-mod app {
-	use sp_application_crypto::{app_crypto, ed25519_fn_dsa512, key_types::GRANDPA};
-	app_crypto!(ed25519_fn_dsa512, GRANDPA);
+#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
+use classical as app;
+#[cfg(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+use hybrid as app;
+
+/// Whether [`AuthorityId`] is the hybrid key.
+pub const HYBRID: bool = cfg!(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"));
+
+/// [`hybrid::bootstrap_authority`] when [`AuthorityId`] is the hybrid key.
+pub fn bootstrap_authority() -> Option<AuthorityId> {
+	#[cfg(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa"))]
+	return Some(hybrid::bootstrap_authority());
+	#[cfg(not(any(feature = "pq-hybrid", feature = "pq-hybrid-fn-dsa")))]
+	None
 }
 
 sp_application_crypto::with_pair! {
@@ -467,6 +502,26 @@ where
 	check_message_signature_with_buffer(message, id, signature, round, set_id, &mut Vec::new())
 }
 
+/// Check a message signature against `set_id` only, encoding the localized payload into `buf`.
+/// Does not retry with the previous set id.
+pub fn is_valid_message_signature_with_buffer<H, N>(
+	message: &finality_grandpa::Message<H, N>,
+	id: &AuthorityId,
+	signature: &AuthoritySignature,
+	round: RoundNumber,
+	set_id: SetId,
+	buf: &mut Vec<u8>,
+) -> bool
+where
+	H: Encode,
+	N: Encode,
+{
+	use sp_application_crypto::RuntimeAppPublic;
+
+	localized_payload_with_buffer(round, set_id, message, buf);
+	id.verify(&buf, signature)
+}
+
 /// Check a message signature by encoding the message as a localized payload and
 /// verifying the provided signature using the expected authority id.
 /// The encoding necessary to verify the signature will be done using the given
@@ -485,9 +540,7 @@ where
 {
 	use sp_application_crypto::RuntimeAppPublic;
 
-	localized_payload_with_buffer(round, set_id, message, buf);
-
-	if id.verify(&buf, signature) {
+	if is_valid_message_signature_with_buffer(message, id, signature, round, set_id, buf) {
 		return SignatureResult::Valid;
 	}
 
@@ -620,5 +673,35 @@ sp_api::decl_runtime_apis! {
 
 		/// Get current GRANDPA authority set id.
 		fn current_set_id() -> SetId;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use sp_application_crypto::AppCrypto;
+
+	#[test]
+	fn key_types() {
+		assert_eq!(<classical::Public as AppCrypto>::ID, sp_application_crypto::key_types::GRANDPA);
+		#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+		assert_eq!(<hybrid::Public as AppCrypto>::ID, GRANDPA_PQ);
+		assert_eq!(<AuthorityId as AppCrypto>::ID, KEY_TYPE);
+	}
+
+	#[cfg(any(feature = "hybrid-ed25519-ml-dsa-65", feature = "hybrid-ed25519-fn-dsa-512"))]
+	#[test]
+	fn placeholder_keys_have_no_zero_run() {
+		use sp_application_crypto::ByteArray;
+		#[cfg(feature = "hybrid-ed25519-fn-dsa-512")]
+		assert_eq!(hybrid::Public::LEN, 32 + 897);
+		#[cfg(not(feature = "hybrid-ed25519-fn-dsa-512"))]
+		assert_eq!(hybrid::Public::LEN, 32 + 1952);
+		let zero_run = |k: &[u8]| k.windows(32).any(|w| w.iter().all(|b| *b == 0));
+		let a = hybrid::placeholder(&[1u8; 32]);
+		assert!(!zero_run(a.as_ref()));
+		assert!(!zero_run(hybrid::bootstrap_authority().as_ref()));
+		assert_ne!(a, hybrid::placeholder(&[2u8; 32]));
+		assert_ne!(a, hybrid::bootstrap_authority());
 	}
 }

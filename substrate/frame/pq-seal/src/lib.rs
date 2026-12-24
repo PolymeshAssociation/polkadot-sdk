@@ -32,6 +32,8 @@ use frame_support::{traits::OneSessionHandler, WeakBoundedVec};
 use seal::AuthorityId;
 use sp_std::vec::Vec;
 
+#[cfg(feature = "runtime-benchmarks")]
+mod benchmarking;
 #[cfg(test)]
 mod tests;
 
@@ -107,6 +109,9 @@ pub mod pallet {
 impl<T: Config> Pallet<T> {
 	/// Seal key of authority `index` in the current set, or in the next set if `next`.
 	pub fn seal_key(index: u32, next: bool) -> Option<AuthorityId> {
+		// TODO(PQC): this reads and decodes every seal key in the set to return one, on every
+		// proposed and imported block. A per-index storage map would read one key, at the cost
+		// of a migration.
 		let set = if next { NextAuthorities::<T>::get() } else { Authorities::<T>::get() };
 		set.get(index as usize).cloned()
 	}

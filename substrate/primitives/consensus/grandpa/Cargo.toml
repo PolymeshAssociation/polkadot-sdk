@@ -59,13 +59,23 @@ serde = [
 	"sp-runtime/serde",
 ]
 
+# The `hybrid` key module under `grpq` without switching `AuthorityId`: ed25519 + ML-DSA-65, or
+# ed25519 + FN-DSA-512 when `hybrid-ed25519-fn-dsa-512` is on.
+hybrid-ed25519-ml-dsa-65 = [
+	"sp-application-crypto/hybrid-ed25519-ml-dsa-65",
+	"sp-keystore?/hybrid-ed25519-ml-dsa-65",
+]
+hybrid-ed25519-fn-dsa-512 = [
+	"sp-application-crypto/hybrid-ed25519-fn-dsa-512",
+	"sp-keystore?/hybrid-ed25519-fn-dsa-512",
+]
 # Hybrid ed25519 + post-quantum GRANDPA signatures (RFC 10073). At most one is enabled.
 pq-hybrid = [
-	"sp-application-crypto/hybrid-ed25519-ml-dsa-65",
+	"hybrid-ed25519-ml-dsa-65",
 	"sp-keystore/hybrid-ed25519-ml-dsa-65",
 ]
 pq-hybrid-fn-dsa = [
-	"sp-application-crypto/hybrid-ed25519-fn-dsa-512",
+	"hybrid-ed25519-fn-dsa-512",
 	"sp-keystore/hybrid-ed25519-fn-dsa-512",
 ]
 # PoC attacker: replace the post-quantum half of each signature with zeros.

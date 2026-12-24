@@ -66,7 +66,7 @@ use sp_consensus_grandpa::{AuthorityId, AuthoritySignature, RoundNumber, SetId a
 pub mod gossip;
 mod periodic;
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "pq-hybrid")))]
 pub(crate) mod tests;
 
 // How often to rebroadcast neighbor packets, in cases where no new packets are created.
@@ -76,9 +76,13 @@ pub mod grandpa_protocol_name {
 	use sc_chain_spec::ChainSpec;
 	use sc_network::types::ProtocolName;
 
-	pub(crate) const NAME: &str = "/grandpa/1";
-	/// Old names for the notifications protocol, used for backward compatibility.
-	pub(crate) const LEGACY_NAMES: [&str; 1] = ["/paritytech/grandpa/1"];
+	/// `/grandpa/2` with hybrid keys, so ed25519 and hybrid votes never share a protocol.
+	pub(crate) const NAME: &str =
+		if sp_consensus_grandpa::HYBRID { "/grandpa/2" } else { "/grandpa/1" };
+	/// Old names for the notifications protocol, used for backward compatibility. None with
+	/// hybrid keys.
+	pub(crate) const LEGACY_NAMES: &[&str] =
+		if sp_consensus_grandpa::HYBRID { &[] } else { &["/paritytech/grandpa/1"] };
 
 	/// Name of the notifications protocol used by GRANDPA.
 	///
@@ -883,16 +887,14 @@ fn check_compact_commit<Block: BlockT>(
 		use crate::communication::gossip::Misbehavior;
 		use finality_grandpa::Message as GrandpaMessage;
 
-		if !sp_consensus_grandpa::check_message_signature_with_buffer(
+		if !sp_consensus_grandpa::is_valid_message_signature_with_buffer(
 			&GrandpaMessage::Precommit(precommit.clone()),
 			id,
 			sig,
 			round.0,
 			set_id.0,
 			&mut buf,
-		)
-		.is_valid()
-		{
+		) {
 			debug!(target: LOG_TARGET, "Bad commit message signature {}", id);
 			telemetry!(
 				telemetry;
@@ -977,11 +979,9 @@ fn check_catch_up<Block: BlockT>(
 		for (msg, id, sig) in messages {
 			signatures_checked += 1;
 
-			if !sp_consensus_grandpa::check_message_signature_with_buffer(
+			if !sp_consensus_grandpa::is_valid_message_signature_with_buffer(
 				&msg, id, sig, round, set_id, buf,
-			)
-			.is_valid()
-			{
+			) {
 				debug!(target: LOG_TARGET, "Bad catch up message signature {}", id);
 				telemetry!(
 					telemetry;
