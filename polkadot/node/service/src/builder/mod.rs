@@ -849,6 +849,7 @@ where
 				offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(
 					transaction_pool.clone(),
 				),
+				pq: None,
 			};
 
 			task_manager.spawn_essential_handle().spawn_blocking(

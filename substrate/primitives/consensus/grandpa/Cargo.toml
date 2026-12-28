@@ -24,6 +24,7 @@ scale-info = { features = ["derive"], workspace = true }
 serde = { features = ["alloc", "derive"], optional = true, workspace = true }
 sp-api = { workspace = true }
 sp-application-crypto = { workspace = true }
+sp-consensus-pq-seal = { optional = true, workspace = true }
 sp-core = { workspace = true }
 sp-keystore = { optional = true, workspace = true }
 sp-runtime = { workspace = true }
@@ -38,6 +39,7 @@ std = [
 	"serde/std",
 	"sp-api/std",
 	"sp-application-crypto/std",
+	"sp-consensus-pq-seal?/std",
 	"sp-core/std",
 	"sp-keystore/std",
 	"sp-runtime/std",
@@ -50,4 +52,7 @@ serde = [
 	"sp-application-crypto/serde",
 	"sp-core/serde",
 	"sp-runtime/serde",
+	"sp-consensus-pq-seal?/serde",
 ]
+# Post-quantum GRANDPA keys and set changes (`pq` module).
+pq = ["dep:sp-consensus-pq-seal", "sp-application-crypto/ml-dsa-65"]

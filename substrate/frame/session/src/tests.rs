@@ -131,7 +131,7 @@ fn authorities_should_track_validators() {
 		set_next_validators(vec![1, 2, 4]);
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(4),
-			UintAuthorityId(4).into(),
+			Box::new(UintAuthorityId(4).into()),
 			create_set_keys_proof(4, &UintAuthorityId(4)),
 		));
 		force_new_session();
@@ -206,7 +206,7 @@ fn session_change_should_work() {
 		initialize_block(3);
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(2),
-			UintAuthorityId(5).into(),
+			Box::new(UintAuthorityId(5).into()),
 			create_set_keys_proof(2, &UintAuthorityId(5)),
 		));
 		assert_eq!(authorities(), vec![UintAuthorityId(1), UintAuthorityId(2), UintAuthorityId(3)]);
@@ -245,21 +245,21 @@ fn duplicates_are_not_allowed() {
 		assert_noop!(
 			Session::set_keys(
 				RuntimeOrigin::signed(4),
-				UintAuthorityId(1).into(),
+				Box::new(UintAuthorityId(1).into()),
 				create_set_keys_proof(4, &UintAuthorityId(1)),
 			),
 			Error::<Test>::DuplicatedKey,
 		);
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(1),
-			UintAuthorityId(10).into(),
+			Box::new(UintAuthorityId(10).into()),
 			create_set_keys_proof(1, &UintAuthorityId(10)),
 		));
 
 		// is fine now that 1 has migrated off.
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(4),
-			UintAuthorityId(1).into(),
+			Box::new(UintAuthorityId(1).into()),
 			create_set_keys_proof(4, &UintAuthorityId(1)),
 		));
 	});
@@ -306,7 +306,7 @@ fn session_changed_flag_works() {
 
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(2),
-			UintAuthorityId(5).into(),
+			Box::new(UintAuthorityId(5).into()),
 			create_set_keys_proof(2, &UintAuthorityId(5)),
 		));
 		force_new_session();
@@ -318,7 +318,7 @@ fn session_changed_flag_works() {
 		// changing the keys of a validator leads to change.
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(69),
-			UintAuthorityId(69).into(),
+			Box::new(UintAuthorityId(69).into()),
 			create_set_keys_proof(69, &UintAuthorityId(69)),
 		));
 		force_new_session();
@@ -401,7 +401,7 @@ fn session_keys_generate_output_works_as_set_keys_input() {
 
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(2),
-			new_keys.keys,
+			Box::new(new_keys.keys),
 			new_keys.proof.encode(),
 		));
 	});
@@ -525,7 +525,7 @@ fn set_keys_should_fail_with_insufficient_funds() {
 		assert_err!(
 			Session::set_keys(
 				RuntimeOrigin::signed(account_id),
-				keys,
+				Box::new(keys),
 				create_set_keys_proof(account_id, &UintAuthorityId(account_id)),
 			),
 			sp_runtime::TokenError::FundsUnavailable
@@ -549,7 +549,7 @@ fn set_keys_should_hold_funds() {
 		// Set keys and check the operation succeeds
 		let res = Session::set_keys(
 			RuntimeOrigin::signed(account_id),
-			keys,
+			Box::new(keys),
 			create_set_keys_proof(account_id, &UintAuthorityId(account_id)),
 		);
 		assert_ok!(res);
@@ -578,7 +578,7 @@ fn purge_keys_should_unhold_funds() {
 		// First set the keys to reserve the deposit
 		let res = Session::set_keys(
 			RuntimeOrigin::signed(account_id),
-			keys,
+			Box::new(keys),
 			create_set_keys_proof(account_id, &UintAuthorityId(account_id)),
 		);
 		assert_ok!(res);
@@ -616,7 +616,7 @@ fn existing_validators_without_hold_are_except() {
 		// upgrade 1's keys
 		assert_ok!(Session::set_keys(
 			RuntimeOrigin::signed(1),
-			UintAuthorityId(7).into(),
+			Box::new(UintAuthorityId(7).into()),
 			create_set_keys_proof(1, &UintAuthorityId(7))
 		));
 		assert_eq!(session_hold(1), 0);
@@ -643,7 +643,7 @@ mod externally_set_keys_tracking {
 	fn set_local(key: u64) {
 		let keys = UintAuthorityId(key).into();
 		let proof = create_set_keys_proof(ACCOUNT, &UintAuthorityId(key));
-		assert_ok!(Session::set_keys(RuntimeOrigin::signed(ACCOUNT), keys, proof));
+		assert_ok!(Session::set_keys(RuntimeOrigin::signed(ACCOUNT), Box::new(keys), proof));
 	}
 
 	fn set_remote(key: u64) {

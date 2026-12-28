@@ -1,0 +1,56 @@
+[package]
+name = "pallet-grandpa-pq"
+version = "0.1.0"
+authors.workspace = true
+description = "FRAME pallet holding the post-quantum GRANDPA keys and the phase of each authority set"
+edition.workspace = true
+license = "Apache-2.0"
+homepage.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+codec = { features = ["derive"], workspace = true }
+frame-support = { workspace = true }
+frame-system = { workspace = true }
+log = { workspace = true }
+pallet-authorship = { workspace = true }
+pallet-grandpa = { workspace = true }
+pallet-session = { workspace = true }
+scale-info = { features = ["derive"], workspace = true }
+sp-consensus-grandpa = { features = ["pq", "serde"], workspace = true }
+sp-runtime = { workspace = true }
+sp-session = { workspace = true }
+sp-staking = { workspace = true }
+
+[dev-dependencies]
+pallet-balances = { default-features = true, workspace = true }
+sp-core = { default-features = true, workspace = true }
+sp-io = { default-features = true, workspace = true }
+
+[features]
+default = ["std"]
+std = [
+	"codec/std",
+	"frame-support/std",
+	"frame-system/std",
+	"log/std",
+	"pallet-authorship/std",
+	"pallet-grandpa/std",
+	"pallet-session/std",
+	"scale-info/std",
+	"sp-consensus-grandpa/std",
+	"sp-runtime/std",
+	"sp-session/std",
+	"sp-staking/std",
+]
+try-runtime = [
+	"frame-support/try-runtime",
+	"frame-system/try-runtime",
+	"pallet-authorship/try-runtime",
+	"pallet-grandpa/try-runtime",
+	"pallet-session/try-runtime",
+	"sp-runtime/try-runtime",
+]

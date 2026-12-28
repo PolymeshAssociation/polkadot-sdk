@@ -330,10 +330,11 @@ pub(crate) fn make_test_network() -> (impl Future<Output = Tester>, TestNetwork)
 	let net = TestNetwork { sender: tx };
 	let sync = TestSync {};
 
-	let bridge = super::NetworkBridge::new(
+	let (bridge, _) = super::NetworkBridge::new(
 		net.clone(),
 		sync,
 		Box::new(notification_service),
+		None,
 		config(),
 		voter_set_state(),
 		None,
@@ -417,7 +418,7 @@ fn good_commit_leads_to_relay() {
 		.then(move |(tester, id)| {
 			// start round, dispatch commit, and wait for broadcast.
 			let (commits_in, _) =
-				tester.net_handle.global_communication(SetId(1), voter_set, false);
+				tester.net_handle.global_communication(SetId(1), voter_set, false, None);
 
 			{
 				let (action, ..) = tester.gossip_validator.do_validate(&id, &encoded_commit[..]);
@@ -568,7 +569,7 @@ fn bad_commit_leads_to_report() {
 		.then(move |(tester, id)| {
 			// start round, dispatch commit, and wait for broadcast.
 			let (commits_in, _) =
-				tester.net_handle.global_communication(SetId(1), voter_set, false);
+				tester.net_handle.global_communication(SetId(1), voter_set, false, None);
 
 			{
 				let (action, ..) = tester.gossip_validator.do_validate(&id, &encoded_commit[..]);

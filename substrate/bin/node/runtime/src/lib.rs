@@ -122,7 +122,19 @@ use static_assertions::const_assert;
 #[cfg(any(feature = "std", test))]
 pub use frame_system::Call as SystemCall;
 #[cfg(any(feature = "std", test))]
+pub use pallet_babe::Call as BabeCall;
+#[cfg(any(feature = "std", test))]
 pub use pallet_balances::Call as BalancesCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_grandpa::Call as GrandpaCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_grandpa_pq::Call as GrandpaPqCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_pq_seal::Call as PqSealCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_session::Call as SessionCall;
+#[cfg(any(feature = "std", test))]
+pub use pallet_staking::{Call as StakingCall, RewardDestination, ValidatorPrefs};
 #[cfg(any(feature = "std", test))]
 pub use pallet_sudo::Call as SudoCall;
 #[cfg(any(feature = "std", test))]
@@ -179,7 +191,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	// and set impl_version to 0. If only runtime
 	// implementation changes and behavior does not, then leave spec_version as
 	// is and increment impl_version.
-	spec_version: 268,
+	spec_version: 269,
 	impl_version: 0,
 	apis: RUNTIME_API_VERSIONS,
 	transaction_version: 2,
@@ -562,13 +574,55 @@ impl pallet_babe::Config for Runtime {
 	type WeightInfo = ();
 	type MaxAuthorities = MaxAuthorities;
 	type MaxNominators = MaxNominators;
-	type KeyOwnerProof = sp_session::MembershipProof;
-	type EquivocationReportSystem =
-		pallet_babe::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
+	type KeyOwnerProof = pallet_pq_seal::equivocation::PqKeyOwnerProof;
+	type EquivocationReportSystem = pallet_pq_seal::equivocation::PqBabeEquivocationReportSystem<
+		Self,
+		pallet_babe::EquivocationReportSystem<
+			Self,
+			Offences,
+			pallet_pq_seal::equivocation::PqKeyOwnerProofSystem<Historical>,
+			ReportLongevity,
+		>,
+	>;
 }
 
 parameter_types! {
 	pub const IndexDeposit: Balance = 1 * DOLLARS;
+}
+
+impl pallet_pq_seal::Config for Runtime {
+	type MaxAuthorities = MaxAuthorities;
+	type AdminOrigin = frame_system::EnsureRoot<AccountId>;
+	type OtherPlaceholderKeys = ImOnlinePqPlaceholders;
+}
+
+impl pallet_grandpa_pq::Config for Runtime {
+	type AdminOrigin = frame_system::EnsureRoot<AccountId>;
+	type EquivocationReportSystem = pallet_grandpa_pq::EquivocationReportSystem<
+		Self,
+		Offences,
+		pallet_grandpa_pq::PqKeyOwnerProofSystem<Historical>,
+		ReportLongevity,
+	>;
+	type WeightInfo = ();
+}
+
+/// The seal phase, which the post-quantum heartbeat signature follows.
+pub struct PqSealPhase;
+
+impl Get<pallet_pq_seal::seal::PqPhase> for PqSealPhase {
+	fn get() -> pallet_pq_seal::seal::PqPhase {
+		pallet_pq_seal::Phase::<Runtime>::get()
+	}
+}
+
+/// Placeholder post-quantum heartbeat keys, which hold the seal phase below `Required`.
+pub struct ImOnlinePqPlaceholders;
+
+impl Get<u32> for ImOnlinePqPlaceholders {
+	fn get() -> u32 {
+		pallet_im_online::PqPlaceholderKeys::<Runtime>::get()
+	}
 }
 
 impl pallet_indices::Config for Runtime {
@@ -679,6 +733,9 @@ impl_opaque_keys! {
 		pub authority_discovery: AuthorityDiscovery,
 		pub mixnet: Mixnet,
 		pub beefy: Beefy,
+		pub pq_seal: PqSeal,
+		pub im_online_pq: pallet_im_online::PqKeyHandler<Runtime>,
+		pub grandpa_pq: GrandpaPq,
 	}
 }
 
@@ -1703,6 +1760,8 @@ where
 
 impl pallet_im_online::Config for Runtime {
 	type AuthorityId = ImOnlineId;
+	type PqAuthorityId = pallet_im_online::ml_dsa65::AuthorityId;
+	type PqPhase = PqSealPhase;
 	type RuntimeEvent = RuntimeEvent;
 	type NextSessionRotation = Babe;
 	type ValidatorSet = Historical;
@@ -1734,8 +1793,10 @@ impl pallet_grandpa::Config for Runtime {
 	type MaxNominators = MaxNominators;
 	type MaxSetIdSessionEntries = MaxSetIdSessionEntries;
 	type KeyOwnerProof = sp_session::MembershipProof;
-	type EquivocationReportSystem =
-		pallet_grandpa::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
+	type EquivocationReportSystem = pallet_grandpa_pq::RejectInPqMode<
+		Self,
+		pallet_grandpa::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>,
+	>;
 }
 
 parameter_types! {
@@ -2896,6 +2957,12 @@ mod runtime {
 
 	#[runtime::pallet_index(92)]
 	pub type AssetsPrecompilesPermit = pallet_assets_precompiles::permit::pallet::Pallet<Runtime>;
+
+	#[runtime::pallet_index(93)]
+	pub type PqSeal = pallet_pq_seal::Pallet<Runtime>;
+
+	#[runtime::pallet_index(94)]
+	pub type GrandpaPq = pallet_grandpa_pq::Pallet<Runtime>;
 }
 
 /// The address format for describing accounts.
@@ -2987,7 +3054,58 @@ type Migrations = (
 	pallet_alliance::migration::Migration<Runtime>,
 	pallet_contracts::Migration<Runtime>,
 	pallet_identity::migration::versioned::V0ToV1<Runtime, IDENTITY_MIGRATION_KEY_LIMIT>,
+	pq_upgrade::AddPqSessionKeys,
 );
+
+/// Upgrade of a running chain from classical session keys to `SessionKeys` with the seal,
+/// heartbeat and GRANDPA PQ keys.
+pub mod pq_upgrade {
+	use super::*;
+	use codec::DecodeAll;
+	use frame_support::{storage::unhashed, traits::OnRuntimeUpgrade};
+
+	impl_opaque_keys! {
+		/// `SessionKeys` before the PQ upgrade.
+		pub struct ClassicalSessionKeys {
+			pub grandpa: Grandpa,
+			pub babe: Babe,
+			pub im_online: ImOnline,
+			pub authority_discovery: AuthorityDiscovery,
+			pub mixnet: Mixnet,
+			pub beefy: Beefy,
+		}
+	}
+
+	/// Translates `NextKeys` and `QueuedKeys` from [`ClassicalSessionKeys`] to `SessionKeys`, with
+	/// the seal, heartbeat and GRANDPA PQ keys set to their placeholders until the validator calls
+	/// `set_keys`. Does nothing when `QueuedKeys` already decodes as `SessionKeys`.
+	pub struct AddPqSessionKeys;
+
+	impl OnRuntimeUpgrade for AddPqSessionKeys {
+		fn on_runtime_upgrade() -> Weight {
+			let Some(queued) =
+				unhashed::get_raw(&pallet_session::QueuedKeys::<Runtime>::hashed_key())
+			else {
+				return <Runtime as frame_system::Config>::DbWeight::get().reads(1);
+			};
+			if <Vec<(AccountId, SessionKeys)>>::decode_all(&mut &queued[..]).is_ok() {
+				return <Runtime as frame_system::Config>::DbWeight::get().reads(1);
+			}
+			Session::upgrade_keys::<ClassicalSessionKeys, _>(|who, old| SessionKeys {
+				grandpa: old.grandpa,
+				babe: old.babe,
+				im_online: old.im_online,
+				authority_discovery: old.authority_discovery,
+				mixnet: old.mixnet,
+				beefy: old.beefy,
+				pq_seal: PqSeal::placeholder(&who),
+				im_online_pq: ImOnline::pq_placeholder(&who),
+				grandpa_pq: sp_consensus_grandpa::pq::placeholder(&who.encode()),
+			});
+			RuntimeBlockWeights::get().max_block
+		}
+	}
+}
 
 type EventRecord = frame_system::EventRecord<
 	<Runtime as frame_system::Config>::RuntimeEvent,
@@ -3007,8 +3125,10 @@ impl pallet_beefy::Config for Runtime {
 	type AncestryHelper = MmrLeaf;
 	type WeightInfo = ();
 	type KeyOwnerProof = sp_session::MembershipProof;
-	type EquivocationReportSystem =
-		pallet_beefy::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>;
+	type EquivocationReportSystem = pallet_pq_seal::equivocation::RejectInPqMode<
+		Self,
+		pallet_beefy::EquivocationReportSystem<Self, Offences, Historical, ReportLongevity>,
+	>;
 }
 
 parameter_types! {
@@ -3382,6 +3502,59 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 		}
 	}
 
+	impl sp_consensus_grandpa::pq::GrandpaPqApi<Block> for Runtime {
+		fn pq_set() -> sp_consensus_grandpa::pq::PqSetChange {
+			GrandpaPq::pq_set()
+		}
+
+		fn generate_pq_key_ownership_proof(
+			_set_id: sp_consensus_grandpa::SetId,
+			authority_id: GrandpaId,
+		) -> Option<sp_consensus_grandpa::OpaqueKeyOwnershipProof> {
+			use codec::Encode;
+			use sp_core::crypto::ByteArray;
+
+			// The post-quantum key the GRANDPA key's holder signs with in the current session.
+			let (_, pq_key) = Historical::current_session_keys_of(
+				sp_consensus_grandpa::KEY_TYPE,
+				authority_id.as_slice(),
+			)?
+			.into_iter()
+			.find(|(id, _)| *id == sp_consensus_grandpa::pq::KEY_TYPE)?;
+			let pq_key = sp_consensus_grandpa::pq::AuthorityId::from_slice(&pq_key).ok()?;
+			let proof = pallet_grandpa_pq::PqKeyOwnerProofSystem::<Historical>::prove_with_pq(
+				authority_id,
+				pq_key,
+			)?;
+			Some(sp_consensus_grandpa::OpaqueKeyOwnershipProof::new(proof.encode()))
+		}
+
+		fn submit_report_pq_equivocation_unsigned_extrinsic(
+			equivocation_proof: sp_consensus_grandpa::pq::PqEquivocationProof<
+				<Block as BlockT>::Hash,
+				NumberFor<Block>,
+			>,
+			key_owner_proof: sp_consensus_grandpa::OpaqueKeyOwnershipProof,
+		) -> Option<()> {
+			let key_owner_proof = key_owner_proof.decode()?;
+			GrandpaPq::submit_unsigned_pq_equivocation_report(equivocation_proof, key_owner_proof)
+		}
+	}
+
+	impl sp_consensus_pq_seal::PqSealApi<Block> for Runtime {
+		fn seal_key(
+			slot: u64,
+			authority_index: u32,
+		) -> (sp_consensus_pq_seal::PqPhase, Option<sp_consensus_pq_seal::AuthorityId>) {
+			// A block whose slot is past the current epoch rotates the session in its own
+			// `on_initialize`, so the next set authors it.
+			let next = u64::from(pallet_babe::GenesisSlot::<Runtime>::get()) != 0
+				&& slot >= u64::from(Babe::current_epoch_start())
+					.saturating_add(EpochDuration::get());
+			(pallet_pq_seal::Phase::<Runtime>::get(), PqSeal::seal_key(authority_index, next))
+		}
+	}
+
 	impl sp_consensus_babe::BabeApi<Block> for Runtime {
 		fn configuration() -> sp_consensus_babe::BabeConfiguration {
 			let epoch_config = Babe::epoch_config().unwrap_or(BABE_GENESIS_EPOCH_CONFIG);
@@ -3412,10 +3585,22 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 			authority_id: sp_consensus_babe::AuthorityId,
 		) -> Option<sp_consensus_babe::OpaqueKeyOwnershipProof> {
 			use codec::Encode;
+			use sp_core::crypto::ByteArray;
 
-			Historical::prove((sp_consensus_babe::KEY_TYPE, authority_id))
-				.map(|p| p.encode())
-				.map(sp_consensus_babe::OpaqueKeyOwnershipProof::new)
+			// The seal key the BABE key's holder signs with in the current session.
+			let (_, pq_key) = Historical::current_session_keys_of(
+				sp_consensus_babe::KEY_TYPE,
+				authority_id.as_slice(),
+			)?
+			.into_iter()
+			.find(|(id, _)| *id == sp_consensus_pq_seal::KEY_TYPE)?;
+			let pq_key = sp_consensus_pq_seal::AuthorityId::from_slice(&pq_key).ok()?;
+			let proof =
+				pallet_pq_seal::equivocation::PqKeyOwnerProofSystem::<Historical>::prove_with_pq(
+					authority_id,
+					pq_key,
+				)?;
+			Some(sp_consensus_babe::OpaqueKeyOwnershipProof::new(proof.encode()))
 		}
 
 		fn submit_report_equivocation_unsigned_extrinsic(
@@ -3920,9 +4105,56 @@ pallet_revive::impl_runtime_apis_plus_revive_traits!(
 );
 
 #[cfg(test)]
+mod pq_tests;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use frame_system::offchain::CreateSignedTransaction;
+
+	#[test]
+	fn pq_upgrade_adds_placeholder_pq_keys() {
+		use frame_support::{storage::unhashed, traits::OnRuntimeUpgrade};
+		use pq_upgrade::{AddPqSessionKeys, ClassicalSessionKeys};
+		use sp_core::crypto::ByteArray;
+
+		sp_io::TestExternalities::default().execute_with(|| {
+			let who = AccountId::from([1u8; 32]);
+			let key = |b: u8, len: usize| vec![b; len];
+			let old = ClassicalSessionKeys {
+				grandpa: ByteArray::from_slice(&key(2, 32)).unwrap(),
+				babe: ByteArray::from_slice(&key(3, 32)).unwrap(),
+				im_online: ByteArray::from_slice(&key(4, 32)).unwrap(),
+				authority_discovery: ByteArray::from_slice(&key(5, 32)).unwrap(),
+				mixnet: ByteArray::from_slice(&key(6, 32)).unwrap(),
+				beefy: ByteArray::from_slice(&key(7, 33)).unwrap(),
+			};
+			unhashed::put(
+				&pallet_session::QueuedKeys::<Runtime>::hashed_key(),
+				&vec![(who.clone(), old.clone())],
+			);
+			unhashed::put(&pallet_session::NextKeys::<Runtime>::hashed_key_for(&who), &old);
+
+			AddPqSessionKeys::on_runtime_upgrade();
+
+			let next = pallet_session::NextKeys::<Runtime>::get(&who).unwrap();
+			assert_eq!(
+				pallet_session::QueuedKeys::<Runtime>::get(),
+				vec![(who.clone(), next.clone())]
+			);
+			assert_eq!(
+				(&next.grandpa, &next.babe, &next.im_online, &next.beefy),
+				(&old.grandpa, &old.babe, &old.im_online, &old.beefy)
+			);
+			assert_eq!(next.pq_seal, PqSeal::placeholder(&who));
+			assert_eq!(next.im_online_pq, ImOnline::pq_placeholder(&who));
+			assert_eq!(next.grandpa_pq, sp_consensus_grandpa::pq::placeholder(&who.encode()));
+			assert_ne!(next.im_online_pq.as_slice(), &next.pq_seal.as_slice()[..]);
+
+			AddPqSessionKeys::on_runtime_upgrade();
+			assert_eq!(pallet_session::NextKeys::<Runtime>::get(&who), Some(next));
+		});
+	}
 
 	#[test]
 	fn validate_transaction_submitter_bounds() {

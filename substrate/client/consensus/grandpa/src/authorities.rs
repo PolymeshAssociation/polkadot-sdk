@@ -27,7 +27,10 @@ use log::debug;
 use parking_lot::MappedMutexGuard;
 use sc_consensus::shared_data::{SharedData, SharedDataLocked};
 use sc_telemetry::{telemetry, TelemetryHandle, CONSENSUS_INFO};
-use sp_consensus_grandpa::{AuthorityId, AuthorityList};
+use sp_consensus_grandpa::{
+	pq::{self, PqPhase},
+	AuthorityId, AuthorityList,
+};
 
 use crate::{SetId, LOG_TARGET};
 
@@ -36,6 +39,8 @@ use crate::{SetId, LOG_TARGET};
 pub enum Error<N, E> {
 	#[error("Invalid authority set, either empty or with an authority weight set to 0.")]
 	InvalidAuthoritySet,
+	#[error("Post-quantum authority set with a different number of authorities.")]
+	InvalidPqSet,
 	#[error("Client error during ancestry lookup: {0}")]
 	Client(E),
 	#[error("Duplicate authority set change.")]
@@ -64,6 +69,24 @@ impl<N, E> From<fork_tree::Error<E>> for Error<N, E> {
 impl<N, E: std::error::Error> From<E> for Error<N, E> {
 	fn from(err: E) -> Error<N, E> {
 		Error::Client(err)
+	}
+}
+
+/// The post-quantum keys of an authority set, index $i$ belonging to classical authority $i$, and
+/// the set's phase.
+#[derive(Debug, Clone, Encode, Decode, PartialEq)]
+pub struct PqSet {
+	/// The `grpq` keys.
+	pub authorities: Vec<pq::AuthorityId>,
+	/// The set's phase.
+	pub phase: PqPhase,
+}
+
+impl PqSet {
+	/// The set announced by `change`, `None` when it has no keys.
+	pub fn from_change(change: pq::PqSetChange) -> Option<Self> {
+		(!change.authorities.is_empty())
+			.then(|| PqSet { authorities: change.authorities, phase: change.phase })
 	}
 }
 
@@ -126,6 +149,11 @@ where
 	pub fn authority_set_changes(&self) -> AuthoritySetChanges<N> {
 		self.inner().authority_set_changes.clone()
 	}
+
+	/// The post-quantum keys and phase of the current set, `None` for Phase 0.
+	pub fn pq_set(&self) -> Option<PqSet> {
+		self.inner().pq.clone()
+	}
 }
 
 impl<H, N> From<AuthoritySet<H, N>> for SharedAuthoritySet<H, N> {
@@ -168,6 +196,8 @@ pub struct AuthoritySet<H, N> {
 	/// a given block since we can figure out what set the block belongs to and when the set
 	/// started/ended.
 	pub(crate) authority_set_changes: AuthoritySetChanges<N>,
+	/// Post-quantum keys and phase of the current set, `None` for Phase 0.
+	pub(crate) pq: Option<PqSet>,
 }
 
 impl<H, N> AuthoritySet<H, N>
@@ -178,6 +208,11 @@ where
 	// authority sets must be non-empty and all weights must be greater than 0
 	fn invalid_authority_list(authorities: &AuthorityList) -> bool {
 		authorities.is_empty() || authorities.iter().any(|(_, w)| *w == 0)
+	}
+
+	// a post-quantum set must have one key per authority
+	fn invalid_pq_set(authorities: &AuthorityList, pq: &Option<PqSet>) -> bool {
+		pq.as_ref().is_some_and(|pq| pq.authorities.len() != authorities.len())
 	}
 
 	/// Get a genesis set with given authorities.
@@ -192,6 +227,7 @@ where
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		})
 	}
 
@@ -202,8 +238,9 @@ where
 		pending_standard_changes: ForkTree<H, N, PendingChange<H, N>>,
 		pending_forced_changes: Vec<PendingChange<H, N>>,
 		authority_set_changes: AuthoritySetChanges<N>,
+		pq: Option<PqSet>,
 	) -> Option<Self> {
-		if Self::invalid_authority_list(&authorities) {
+		if Self::invalid_authority_list(&authorities) || Self::invalid_pq_set(&authorities, &pq) {
 			return None;
 		}
 
@@ -213,6 +250,7 @@ where
 			pending_standard_changes,
 			pending_forced_changes,
 			authority_set_changes,
+			pq,
 		})
 	}
 
@@ -274,9 +312,14 @@ where
 		F: Fn(&H, &H) -> Result<bool, E>,
 		E: std::error::Error,
 	{
+		// The chain of `best_hash` includes `best_hash` itself.
+		let in_chain = |canon_hash: &H| -> Result<bool, E> {
+			Ok(canon_hash == best_hash || is_descendent_of(canon_hash, best_hash)?)
+		};
+
 		let mut forced = None;
 		for change in &self.pending_forced_changes {
-			if is_descendent_of(&change.canon_hash, best_hash)? {
+			if in_chain(&change.canon_hash)? {
 				forced = Some((change.canon_hash.clone(), change.canon_height.clone()));
 				break;
 			}
@@ -284,7 +327,7 @@ where
 
 		let mut standard = None;
 		for (_, _, change) in self.pending_standard_changes.roots() {
-			if is_descendent_of(&change.canon_hash, best_hash)? {
+			if in_chain(&change.canon_hash)? {
 				standard = Some((change.canon_hash.clone(), change.canon_height.clone()));
 				break;
 			}
@@ -399,6 +442,10 @@ where
 			return Err(Error::InvalidAuthoritySet);
 		}
 
+		if Self::invalid_pq_set(&pending.next_authorities, &pending.pq) {
+			return Err(Error::InvalidPqSet);
+		}
+
 		match pending.delay_kind {
 			DelayKind::Best { .. } => self.add_forced_change(pending, is_descendent_of),
 			DelayKind::Finalized => self.add_standard_change(pending, is_descendent_of),
@@ -498,6 +545,14 @@ where
 					"👴 Applying authority set change forced at block #{:?}",
 					change.canon_height,
 				);
+				if let Some(pq) = &change.pq {
+					grandpa_log!(
+						initial_sync,
+						"👴 Set {} has post-quantum keys in phase {:?}",
+						self.set_id + 1,
+						pq.phase,
+					);
+				}
 
 				telemetry!(
 					telemetry;
@@ -517,6 +572,7 @@ where
 						pending_standard_changes: ForkTree::new(), // new set, new changes.
 						pending_forced_changes: Vec::new(),
 						authority_set_changes,
+						pq: change.pq.clone(),
 					},
 				));
 
@@ -580,6 +636,14 @@ where
 						"👴 Applying authority set change scheduled at block #{:?}",
 						change.canon_height,
 					);
+					if let Some(pq) = &change.pq {
+						grandpa_log!(
+							initial_sync,
+							"👴 Set {} has post-quantum keys in phase {:?}",
+							self.set_id + 1,
+							pq.phase,
+						);
+					}
 					telemetry!(
 						telemetry;
 						CONSENSUS_INFO;
@@ -591,6 +655,7 @@ where
 					self.authority_set_changes.append(self.set_id, finalized_number.clone());
 
 					self.current_authorities = change.next_authorities;
+					self.pq = change.pq;
 					self.set_id += 1;
 
 					status.new_set_block = Some((finalized_hash, finalized_number));
@@ -647,7 +712,7 @@ pub enum DelayKind<N> {
 ///
 /// This will be applied when the announcing block is at some depth within
 /// the finalized or unfinalized chain.
-#[derive(Debug, Clone, Encode, PartialEq)]
+#[derive(Debug, Clone, Encode, Decode, PartialEq)]
 pub struct PendingChange<H, N> {
 	/// The new authorities and weights to apply.
 	pub(crate) next_authorities: AuthorityList,
@@ -660,19 +725,8 @@ pub struct PendingChange<H, N> {
 	pub(crate) canon_hash: H,
 	/// The delay kind.
 	pub(crate) delay_kind: DelayKind<N>,
-}
-
-impl<H: Decode, N: Decode> Decode for PendingChange<H, N> {
-	fn decode<I: codec::Input>(value: &mut I) -> Result<Self, codec::Error> {
-		let next_authorities = Decode::decode(value)?;
-		let delay = Decode::decode(value)?;
-		let canon_height = Decode::decode(value)?;
-		let canon_hash = Decode::decode(value)?;
-
-		let delay_kind = DelayKind::decode(value).unwrap_or(DelayKind::Finalized);
-
-		Ok(PendingChange { next_authorities, delay, canon_height, canon_hash, delay_kind })
-	}
+	/// Post-quantum keys and phase of the new set, `None` for Phase 0.
+	pub(crate) pq: Option<PqSet>,
 }
 
 impl<H, N: Add<Output = N> + Clone> PendingChange<H, N> {
@@ -822,6 +876,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let change = |height| PendingChange {
@@ -830,6 +885,7 @@ mod tests {
 			canon_height: height,
 			canon_hash: height.to_string(),
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let is_descendent_of = static_is_descendent_of(false);
@@ -856,6 +912,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let change_a = PendingChange {
@@ -864,6 +921,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_b = PendingChange {
@@ -872,6 +930,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_b",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_c = PendingChange {
@@ -880,6 +939,7 @@ mod tests {
 			canon_height: 10,
 			canon_hash: "hash_c",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		authorities
@@ -906,6 +966,7 @@ mod tests {
 			canon_height: 1,
 			canon_hash: "hash_d",
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		let change_e = PendingChange {
@@ -914,6 +975,7 @@ mod tests {
 			canon_height: 0,
 			canon_hash: "hash_e",
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		authorities
@@ -938,6 +1000,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
@@ -950,6 +1013,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_b = PendingChange {
@@ -958,6 +1022,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_b",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		authorities
@@ -1021,6 +1086,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
@@ -1033,6 +1099,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_c = PendingChange {
@@ -1041,6 +1108,7 @@ mod tests {
 			canon_height: 30,
 			canon_hash: "hash_c",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		authorities
@@ -1101,6 +1169,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
@@ -1111,6 +1180,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_b = PendingChange {
@@ -1119,6 +1189,7 @@ mod tests {
 			canon_height: 20,
 			canon_hash: "hash_b",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		authorities
@@ -1172,6 +1243,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
@@ -1183,6 +1255,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Best { median_last_finalized: 42 },
+			pq: None,
 		};
 
 		let change_b = PendingChange {
@@ -1191,6 +1264,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_b",
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		authorities
@@ -1222,6 +1296,7 @@ mod tests {
 			canon_height: 8,
 			canon_hash: "hash_a8",
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		let is_descendent_of_a = is_descendent_of(|base: &&str, _| base.starts_with("hash_a"));
@@ -1258,6 +1333,7 @@ mod tests {
 					pending_standard_changes: ForkTree::new(),
 					pending_forced_changes: Vec::new(),
 					authority_set_changes: AuthoritySetChanges(vec![(0, 42)]),
+					pq: None,
 				},
 			)
 		);
@@ -1272,6 +1348,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
@@ -1283,6 +1360,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		// and import it
@@ -1307,6 +1385,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		// effective at #15
@@ -1316,6 +1395,7 @@ mod tests {
 			canon_height: 10,
 			canon_hash: "hash_a",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		// effective #20
@@ -1325,6 +1405,7 @@ mod tests {
 			canon_height: 20,
 			canon_hash: "hash_b",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		// effective at #35
@@ -1334,6 +1415,7 @@ mod tests {
 			canon_height: 30,
 			canon_hash: "hash_c",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		// add some pending standard changes all on the same fork
@@ -1354,6 +1436,7 @@ mod tests {
 			canon_height: 40,
 			canon_hash: "hash_d",
 			delay_kind: DelayKind::Best { median_last_finalized: 31 },
+			pq: None,
 		};
 
 		// now add a forced change on the same fork
@@ -1416,6 +1499,7 @@ mod tests {
 					pending_standard_changes: ForkTree::new(),
 					pending_forced_changes: Vec::new(),
 					authority_set_changes: AuthoritySetChanges(vec![(0, 15), (1, 20), (2, 31)]),
+					pq: None,
 				}
 			),
 		);
@@ -1432,6 +1516,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let new_set = current_authorities.clone();
@@ -1444,6 +1529,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: "hash_a0",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_a1 = PendingChange {
@@ -1452,6 +1538,7 @@ mod tests {
 			canon_height: 10,
 			canon_hash: "hash_a1",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		let change_b = PendingChange {
@@ -1460,6 +1547,7 @@ mod tests {
 			canon_height: 4,
 			canon_hash: "hash_b",
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		// A0 (#5) <- A10 (#8) <- A1 (#10) <- best_a
@@ -1490,6 +1578,16 @@ mod tests {
 			Some(("hash_b", 4)),
 		);
 
+		// a best block that signals a change is in the chain of that change
+		assert_eq!(
+			authorities.next_change(&"hash_a0", &is_descendent_of).unwrap(),
+			Some(("hash_a0", 5)),
+		);
+		assert_eq!(
+			authorities.next_change(&"hash_b", &is_descendent_of).unwrap(),
+			Some(("hash_b", 4)),
+		);
+
 		// we apply the change at A0 which should prune it and the fork at B
 		authorities
 			.apply_standard_changes("hash_a0", 5, &is_descendent_of, false, None)
@@ -1511,6 +1609,7 @@ mod tests {
 			canon_height: 8,
 			canon_hash: "hash_a10",
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		authorities
@@ -1522,6 +1621,149 @@ mod tests {
 			authorities.next_change(&"best_a", &is_descendent_of).unwrap(),
 			Some(("hash_a10", 8)),
 		);
+
+		// and is found when it is signalled by the best block itself
+		assert_eq!(
+			authorities.next_change(&"hash_a10", &is_descendent_of).unwrap(),
+			Some(("hash_a10", 8)),
+		);
+	}
+
+	fn pq_set(byte: u8, n: usize, phase: PqPhase) -> PqSet {
+		PqSet { authorities: (0..n).map(|i| pq::placeholder(&[byte, i as u8])).collect(), phase }
+	}
+
+	#[test]
+	fn pq_set_follows_the_finalized_fork() {
+		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
+		let set_b = vec![(AuthorityId::from_slice(&[2; 32]).unwrap(), 5)];
+		let mut authorities = AuthoritySet::<&str, u64>::genesis(set_a.clone()).unwrap();
+
+		let change = |canon_hash, next_authorities: &AuthorityList, pq| PendingChange {
+			next_authorities: next_authorities.clone(),
+			delay: 10,
+			canon_height: 5,
+			canon_hash,
+			delay_kind: DelayKind::Finalized,
+			pq,
+		};
+		let pq_a = pq_set(1, 1, PqPhase::Shadow);
+		let change_a = change("hash_a", &set_a, Some(pq_a.clone()));
+		let change_b = change("hash_b", &set_b, Some(pq_set(2, 1, PqPhase::Required)));
+
+		authorities
+			.add_pending_change(change_a, &static_is_descendent_of(true))
+			.unwrap();
+		authorities
+			.add_pending_change(change_b, &static_is_descendent_of(true))
+			.unwrap();
+		assert_eq!(authorities.pq, None);
+
+		let status = authorities
+			.apply_standard_changes(
+				"hash_d",
+				15,
+				&is_descendent_of(|base, hash| match (*base, *hash) {
+					("hash_a", "hash_d") => true,
+					("hash_b", "hash_d") => false,
+					_ => unreachable!(),
+				}),
+				false,
+				None,
+			)
+			.unwrap();
+
+		assert_eq!(status.new_set_block, Some(("hash_d", 15)));
+		assert_eq!(authorities.set_id, 1);
+		assert_eq!(authorities.pq, Some(pq_a));
+
+		// a later change without a post-quantum set returns to Phase 0
+		let change_c = PendingChange { canon_height: 20, ..change("hash_e", &set_b, None) };
+		authorities
+			.add_pending_change(change_c, &static_is_descendent_of(true))
+			.unwrap();
+		authorities
+			.apply_standard_changes("hash_f", 30, &static_is_descendent_of(true), false, None)
+			.unwrap();
+		assert_eq!(authorities.set_id, 2);
+		assert_eq!(authorities.pq, None);
+	}
+
+	#[test]
+	fn forced_change_carries_its_pq_set() {
+		let set_a = vec![(AuthorityId::from_slice(&[1; 32]).unwrap(), 5)];
+		let mut authorities = AuthoritySet::<&str, u64>::genesis(set_a.clone()).unwrap();
+		authorities.pq = Some(pq_set(1, 1, PqPhase::Required));
+
+		let pq = pq_set(2, 1, PqPhase::Shadow);
+		let change = PendingChange {
+			next_authorities: set_a,
+			delay: 5,
+			canon_height: 10,
+			canon_hash: "hash_a",
+			delay_kind: DelayKind::Best { median_last_finalized: 8 },
+			pq: Some(pq.clone()),
+		};
+		authorities.add_pending_change(change, &static_is_descendent_of(false)).unwrap();
+
+		let (median, new_set) = authorities
+			.apply_forced_changes("hash_b", 15, &static_is_descendent_of(true), false, None)
+			.unwrap()
+			.unwrap();
+		assert_eq!(median, 8);
+		assert_eq!(new_set.set_id, 1);
+		assert_eq!(new_set.pq, Some(pq));
+	}
+
+	#[test]
+	fn maintains_pq_set_invariants() {
+		let set = vec![
+			(AuthorityId::from_slice(&[1; 32]).unwrap(), 5),
+			(AuthorityId::from_slice(&[2; 32]).unwrap(), 5),
+		];
+
+		// one post-quantum key per authority
+		assert_eq!(
+			AuthoritySet::<(), ()>::new(
+				set.clone(),
+				0,
+				ForkTree::new(),
+				Vec::new(),
+				AuthoritySetChanges::empty(),
+				Some(pq_set(1, 1, PqPhase::Shadow)),
+			),
+			None,
+		);
+		assert!(AuthoritySet::<(), ()>::new(
+			set.clone(),
+			0,
+			ForkTree::new(),
+			Vec::new(),
+			AuthoritySetChanges::empty(),
+			Some(pq_set(1, 2, PqPhase::Shadow)),
+		)
+		.is_some());
+
+		let mut authorities = AuthoritySet::<&str, u64>::genesis(set.clone()).unwrap();
+		for forced in [false, true] {
+			let change = PendingChange {
+				next_authorities: set.clone(),
+				delay: 0,
+				canon_height: 5,
+				canon_hash: "hash_a",
+				delay_kind: if forced {
+					DelayKind::Best { median_last_finalized: 0 }
+				} else {
+					DelayKind::Finalized
+				},
+				pq: Some(pq_set(1, 3, PqPhase::Shadow)),
+			};
+			assert!(matches!(
+				authorities.add_pending_change(change, &static_is_descendent_of(false)),
+				Err(Error::InvalidPqSet)
+			));
+		}
+		assert_eq!(authorities.pending_changes().count(), 0);
 	}
 
 	#[test]
@@ -1535,6 +1777,7 @@ mod tests {
 				ForkTree::new(),
 				Vec::new(),
 				AuthoritySetChanges::empty(),
+				None,
 			),
 			None,
 		);
@@ -1553,6 +1796,7 @@ mod tests {
 				ForkTree::new(),
 				Vec::new(),
 				AuthoritySetChanges::empty(),
+				None,
 			),
 			None,
 		);
@@ -1567,6 +1811,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: (),
 			delay_kind: DelayKind::Finalized,
+			pq: None,
 		};
 
 		// pending change contains an empty authority set
@@ -1584,6 +1829,7 @@ mod tests {
 			canon_height: 5,
 			canon_hash: (),
 			delay_kind: DelayKind::Best { median_last_finalized: 0 },
+			pq: None,
 		};
 
 		// pending change contains an an authority set
@@ -1607,6 +1853,7 @@ mod tests {
 			pending_standard_changes: ForkTree::new(),
 			pending_forced_changes: Vec::new(),
 			authority_set_changes: AuthoritySetChanges::empty(),
+			pq: None,
 		};
 
 		let new_set = current_authorities.clone();
@@ -1645,6 +1892,7 @@ mod tests {
 				} else {
 					DelayKind::Finalized
 				},
+				pq: None,
 			};
 
 			authorities.add_pending_change(change, &is_descendent_of).unwrap();

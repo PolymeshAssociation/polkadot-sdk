@@ -591,6 +591,32 @@ impl<T: Config> Pallet<T> {
 	}
 }
 
+impl<T: Config + pallet_session::Config> Pallet<T> {
+	/// Schedules a change to `next_authorities` outside a session rotation, as
+	/// `on_new_session` does in one: increments [`CurrentSetId`], records the new set's session in
+	/// [`SetIdSession`], prunes the oldest entry, and clears [`Stalled`] for a forced change.
+	pub fn schedule_change_now(
+		next_authorities: AuthorityList,
+		in_blocks: BlockNumberFor<T>,
+		forced: Option<BlockNumberFor<T>>,
+	) -> DispatchResult {
+		Self::schedule_change(next_authorities, in_blocks, forced)?;
+		if forced.is_some() {
+			Stalled::<T>::kill();
+		}
+		let current_set_id = CurrentSetId::<T>::mutate(|id| {
+			*id += 1;
+			*id
+		});
+		let max_set_id_session_entries = T::MaxSetIdSessionEntries::get().max(1);
+		if current_set_id >= max_set_id_session_entries {
+			SetIdSession::<T>::remove(current_set_id - max_set_id_session_entries);
+		}
+		SetIdSession::<T>::insert(current_set_id, &pallet_session::Pallet::<T>::current_index());
+		Ok(())
+	}
+}
+
 impl<T: Config> sp_runtime::BoundToRuntimeAppPublic for Pallet<T> {
 	type Public = AuthorityId;
 }

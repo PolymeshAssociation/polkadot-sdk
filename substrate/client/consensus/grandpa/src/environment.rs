@@ -44,7 +44,7 @@ use sp_api::ApiExt;
 use sp_blockchain::HeaderMetadata;
 use sp_consensus::SelectChain as SelectChainT;
 use sp_consensus_grandpa::{
-	AuthorityId, AuthoritySignature, Equivocation, EquivocationProof, GrandpaApi, RoundNumber,
+	pq, AuthorityId, AuthoritySignature, Equivocation, EquivocationProof, GrandpaApi, RoundNumber,
 	SetId, GRANDPA_ENGINE_ID,
 };
 use sp_runtime::traits::{Block as BlockT, Header as HeaderT, NumberFor, Zero};
@@ -434,6 +434,8 @@ pub(crate) struct Environment<
 	pub(crate) client: Arc<C>,
 	pub(crate) select_chain: SC,
 	pub(crate) voters: Arc<VoterSet<AuthorityId>>,
+	/// The post-quantum keys of `voters`, for a set in phase `Shadow` or above.
+	pub(crate) pq_voters: Option<Arc<crate::communication::pq::PqVoters>>,
 	pub(crate) config: Config,
 	pub(crate) authority_set: SharedAuthoritySet<Block::Hash, NumberFor<Block>>,
 	pub(crate) network: crate::communication::NetworkBridge<Block, N, S>,
@@ -489,6 +491,20 @@ where
 	S: SyncingT<Block>,
 	SC: SelectChainT<Block>,
 {
+	/// Persists the post-quantum signatures of `votes` of completed round `round`, under phase
+	/// `Required`.
+	fn note_pq_completed(
+		&self,
+		round: RoundNumber,
+		votes: &[SignedMessage<Block::Header>],
+	) -> Result<(), Error> {
+		let Some(pq_voters) = &self.pq_voters else { return Ok(()) };
+		if let Some(encoded) = self.network.pq_note_completed(pq_voters, round, votes) {
+			crate::aux_schema::write_pq_completed_round(&*self.client, &encoded)?;
+		}
+		Ok(())
+	}
+
 	/// Report the given equivocation to the GRANDPA runtime module. This method
 	/// generates a session membership proof of the offender and then submits an
 	/// extrinsic to report the equivocation. In particular, the session membership
@@ -547,6 +563,16 @@ where
 			None => best_block_hash,
 		};
 
+		if let Some(pq_voters) = self.pq_voters.as_ref().filter(|voters| voters.required()) {
+			return self.report_pq_equivocation(
+				pq_voters,
+				authority_set.set_id,
+				equivocation,
+				current_set_latest_hash,
+				best_block_hash,
+			);
+		}
+
 		// generate key ownership proof at that block
 		let key_owner_proof = match self
 			.client
@@ -586,6 +612,97 @@ where
 			.map_err(Error::RuntimeApi)?;
 
 		Ok(())
+	}
+
+	/// Reports `equivocation` in set `set_id`, which is in phase `Required`, with the
+	/// post-quantum signatures of both votes from the pairing. The key ownership proof is
+	/// generated at `proof_at` and the report submitted at `best`.
+	fn report_pq_equivocation(
+		&self,
+		pq_voters: &crate::communication::pq::PqVoters,
+		set_id: SetId,
+		equivocation: Equivocation<Block::Hash, NumberFor<Block>>,
+		proof_at: Block::Hash,
+		best: Block::Hash,
+	) -> Result<(), Error> {
+		let round = equivocation.round_number();
+		let (first, second) = pq::equivocation_messages(&equivocation);
+		let Some((first_signature, second_signature)) = self.network.pq_equivocation_signatures(
+			pq_voters,
+			round,
+			equivocation.offender(),
+			first,
+			second,
+		) else {
+			debug!(
+				target: LOG_TARGET,
+				"No post-quantum signatures of both votes of the equivocation by {}, not reporting it.",
+				equivocation.offender(),
+			);
+			return Ok(());
+		};
+		let key_owner_proof = self
+			.call_pq_api::<Option<sp_consensus_grandpa::OpaqueKeyOwnershipProof>>(
+				proof_at,
+				"generate_pq_key_ownership_proof",
+				&(set_id, equivocation.offender()).encode(),
+				Default::default(),
+			)?
+			.flatten();
+		let Some(key_owner_proof) = key_owner_proof else {
+			debug!(
+				target: LOG_TARGET,
+				"Equivocation offender has no post-quantum key in the current session, or the \
+				 runtime has no `GrandpaPqApi`."
+			);
+			return Ok(());
+		};
+		let equivocation_proof =
+			pq::PqEquivocationProof { set_id, equivocation, first_signature, second_signature };
+		let mut extensions = sp_externalities::Extensions::new();
+		extensions.register(self.offchain_tx_pool_factory.offchain_transaction_pool(best));
+		self.call_pq_api::<Option<()>>(
+			best,
+			"submit_report_pq_equivocation_unsigned_extrinsic",
+			&(equivocation_proof, key_owner_proof).encode(),
+			extensions,
+		)?;
+		Ok(())
+	}
+
+	/// Calls `GrandpaPqApi_<method>` at `hash` with the encoded `args` and `extensions`. `None`
+	/// when the runtime has no `GrandpaPqApi`.
+	fn call_pq_api<R: Decode>(
+		&self,
+		hash: Block::Hash,
+		method: &str,
+		args: &[u8],
+		extensions: sp_externalities::Extensions,
+	) -> Result<Option<R>, Error> {
+		use sc_client_api::CallExecutor;
+		use sp_api::RuntimeApiInfo;
+		use sp_core::traits::CallContext;
+		let executor = self.client.executor();
+		let version = executor.runtime_version(hash, CallContext::Offchain)?;
+		if !version.has_api_with(&<dyn pq::GrandpaPqApi<Block>>::ID, |_| true) {
+			return Ok(None);
+		}
+		let raw = executor.contextual_call(
+			hash,
+			&format!("GrandpaPqApi_{method}"),
+			args,
+			&Default::default(),
+			&None,
+			CallContext::Offchain,
+			&std::cell::RefCell::new(extensions),
+		)?;
+		let result = R::decode(&mut &raw[..]).map_err(|err| {
+			Error::Client(sp_blockchain::Error::CallResultDecode(
+				"failed to decode a GRANDPA post-quantum runtime API result",
+				err,
+			))
+		})?;
+		Ok(Some(result))
 	}
 }
 
@@ -764,6 +881,7 @@ where
 			crate::communication::Round(round),
 			crate::communication::SetId(self.set_id),
 			self.voters.clone(),
+			self.pq_voters.clone(),
 			has_voted,
 		);
 
@@ -1028,6 +1146,8 @@ where
 			Ok(Some(set_state))
 		})?;
 
+		self.note_pq_completed(round, historical_votes.seen())?;
+
 		// clear any cached local authority id associated with this round
 		self.voter_set_state.finished_voting_on(round);
 
@@ -1088,6 +1208,10 @@ where
 			Ok(Some(set_state))
 		})?;
 
+		if self.voter_set_state.read().last_completed_round().number == round {
+			self.note_pq_completed(round, historical_votes.seen())?;
+		}
+
 		Ok(())
 	}
 
@@ -1098,6 +1222,16 @@ where
 		round: RoundNumber,
 		commit: Commit<Block::Header>,
 	) -> Result<(), Self::Error> {
+		let pq_justification = self.pq_voters.as_ref().and_then(|pq_voters| {
+			let justification = self.network.pq_justification(pq_voters, round, &commit);
+			if justification.is_none() {
+				debug!(
+					target: LOG_TARGET,
+					"Commit for block #{number} in round {round} lacks post-quantum signatures",
+				);
+			}
+			justification
+		});
 		let result = finalize_block(
 			self.client.clone(),
 			&self.authority_set,
@@ -1105,6 +1239,7 @@ where
 			hash,
 			number,
 			(round, commit.clone()).into(),
+			pq_justification,
 			false,
 			self.justification_sender.as_ref(),
 			self.telemetry.clone(),
@@ -1114,7 +1249,8 @@ where
 		// torn down before the commit can be flushed through global_out.
 		if matches!(&result, Err(CommandOrError::VoterCommand(VoterCommand::ChangeAuthorities(_))))
 		{
-			self.network.gossip_commit(round, self.set_id, commit);
+			self.network
+				.gossip_commit(round, self.set_id, commit, self.pq_voters.as_deref());
 		}
 
 		result
@@ -1372,6 +1508,7 @@ pub(crate) fn finalize_block<BE, Block, Client>(
 	hash: Block::Hash,
 	number: NumberFor<Block>,
 	justification_or_commit: JustificationOrCommit<Block>,
+	pq_justification: Option<pq::PqJustification>,
 	initial_sync: bool,
 	justification_sender: Option<&GrandpaJustificationSender<Block>>,
 	telemetry: Option<TelemetryHandle>,
@@ -1488,6 +1625,10 @@ where
 		crate::aux_schema::update_best_justification(&justification, |insert| {
 			apply_aux(import_op, insert, &[])
 		})?;
+		crate::aux_schema::update_best_pq_justification::<Block, _, _>(
+			pq_justification.as_ref().map(|pq_justification| (hash, pq_justification)),
+			|insert, delete| apply_aux(import_op, insert, delete),
+		)?;
 
 		let new_authorities = if let Some((canon_hash, canon_number)) = status.new_set_block {
 			// the authority set has changed.
@@ -1520,6 +1661,7 @@ where
 				canon_number,
 				set_id: new_id,
 				authorities: set_ref.to_vec(),
+				pq: authority_set.pq.clone(),
 			})
 		} else {
 			None
@@ -1543,7 +1685,24 @@ where
 			}
 		}
 
-		Ok(new_authorities.map(VoterCommand::ChangeAuthorities))
+		Ok((justification_required, new_authorities.map(VoterCommand::ChangeAuthorities)))
+	});
+
+	// Beside the `FRNK` justification, once the block is final.
+	let update_res = update_res.map(|(justification_required, command)| {
+		if let (true, Some(pq_justification)) = (justification_required, pq_justification) {
+			if let Err(e) =
+				client.append_justification(hash, (pq::ENGINE_ID, pq_justification.encode()))
+			{
+				warn!(
+					target: LOG_TARGET,
+					"Failed to store the post-quantum justification of block {:?}: {}",
+					(hash, number),
+					e,
+				);
+			}
+		}
+		command
 	});
 
 	match update_res {

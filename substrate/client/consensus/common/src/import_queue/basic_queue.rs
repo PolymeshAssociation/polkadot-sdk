@@ -25,7 +25,7 @@ use sc_utils::mpsc::{tracing_unbounded, TracingUnboundedReceiver, TracingUnbound
 use sp_consensus::BlockOrigin;
 use sp_runtime::{
 	traits::{Block as BlockT, Header as HeaderT, NumberFor},
-	Justification, Justifications,
+	Justifications,
 };
 use std::pin::Pin;
 
@@ -150,17 +150,18 @@ impl<B: BlockT> ImportQueueService<B> for BasicQueueHandle<B> {
 		number: NumberFor<B>,
 		justifications: Justifications,
 	) {
-		for justification in justifications {
-			let res = self.justification_sender.unbounded_send(
-				worker_messages::ImportJustification(who, hash, number, justification),
-			);
+		let res = self.justification_sender.unbounded_send(worker_messages::ImportJustification(
+			who,
+			hash,
+			number,
+			justifications,
+		));
 
-			if res.is_err() {
-				log::error!(
-					target: LOG_TARGET,
-					"import_justification: Background import task is no longer alive"
-				);
-			}
+		if res.is_err() {
+			log::error!(
+				target: LOG_TARGET,
+				"import_justification: Background import task is no longer alive"
+			);
 		}
 	}
 }
@@ -210,7 +211,7 @@ mod worker_messages {
 		pub RuntimeOrigin,
 		pub B::Hash,
 		pub NumberFor<B>,
-		pub Justification,
+		pub Justifications,
 	);
 }
 
@@ -310,8 +311,8 @@ impl<B: BlockT> BlockImportWorker<B> {
 				// Make sure to first process all justifications
 				while let Poll::Ready(justification) = futures::poll!(justification_port.next()) {
 					match justification {
-						Some(ImportJustification(who, hash, number, justification)) => {
-							worker.import_justification(who, hash, number, justification).await
+						Some(ImportJustification(who, hash, number, justifications)) => {
+							worker.import_justifications(who, hash, number, justifications).await
 						},
 						None => {
 							log::debug!(
@@ -335,19 +336,19 @@ impl<B: BlockT> BlockImportWorker<B> {
 		(future, justification_sender, block_import_sender)
 	}
 
-	async fn import_justification(
+	async fn import_justifications(
 		&mut self,
 		who: RuntimeOrigin,
 		hash: B::Hash,
 		number: NumberFor<B>,
-		justification: Justification,
+		justifications: Justifications,
 	) {
 		let started = std::time::Instant::now();
 
 		let import_result = match self.justification_import.as_mut() {
 			Some(justification_import) => {
 				let result = justification_import
-				.import_justification(hash, number, justification)
+				.import_justifications(hash, number, justifications)
 				.await
 				.map_err(|e| {
 					debug!(
@@ -513,6 +514,7 @@ mod tests {
 	};
 	use futures::{executor::block_on, Future};
 	use parking_lot::Mutex;
+	use sp_runtime::Justification;
 	use sp_test_primitives::{Block, BlockNumber, Hash, Header};
 
 	#[async_trait::async_trait]
@@ -643,7 +645,7 @@ mod tests {
 					sc_network_types::PeerId::random(),
 					hash,
 					1,
-					(*b"TEST", Vec::new()),
+					Justifications::from((*b"TEST", Vec::new())),
 				))
 				.unwrap();
 

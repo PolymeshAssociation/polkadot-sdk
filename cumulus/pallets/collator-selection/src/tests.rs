@@ -127,7 +127,7 @@ fn invulnerable_limit_works() {
 				let mut key = MockSessionKeys { aura: UintAuthorityId(ii) };
 				Session::set_keys(
 					RuntimeOrigin::signed(ii).into(),
-					key.clone(),
+					Box::new(key.clone()),
 					key.create_ownership_proof(&ii.encode()).unwrap().encode(),
 				)
 				.unwrap();
@@ -491,7 +491,7 @@ fn cannot_register_candidate_if_too_many() {
 			let mut key = MockSessionKeys { aura: UintAuthorityId(i) };
 			Session::set_keys(
 				RuntimeOrigin::signed(i).into(),
-				key.clone(),
+				Box::new(key.clone()),
 				key.create_ownership_proof(&i.encode()).unwrap().encode(),
 			)
 			.unwrap();
@@ -779,7 +779,7 @@ fn take_candidate_slot_works() {
 		let mut key = MockSessionKeys { aura: UintAuthorityId(6) };
 		Session::set_keys(
 			RuntimeOrigin::signed(6).into(),
-			key.clone(),
+			Box::new(key.clone()),
 			key.create_ownership_proof(&6u64.encode()).unwrap().encode(),
 		)
 		.unwrap();

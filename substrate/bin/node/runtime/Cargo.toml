@@ -30,6 +30,11 @@ static_assertions = { workspace = true, default-features = true }
 
 # pallet-asset-conversion: turn on "num-traits" feature
 node-primitives = { workspace = true }
+pallet-grandpa-pq = { workspace = true }
+pallet-im-online = { workspace = true, features = ["ml-dsa-65"] }
+pallet-pq-seal = { workspace = true }
+sp-consensus-grandpa = { workspace = true, features = ["pq"] }
+sp-consensus-pq-seal = { workspace = true }
 pallet-example-mbm = { workspace = true }
 pallet-example-tasks = { workspace = true }
 polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
@@ -39,6 +44,9 @@ polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
 frame-system = { features = ["pq-extended"], workspace = true }
 frame-system-benchmarking = { features = ["pq-extended"], optional = true, workspace = true }
 primitive-types = { features = ["codec", "num-traits", "scale-info"], workspace = true }
+
+[dev-dependencies]
+finality-grandpa = { features = ["derive-codec"], workspace = true, default-features = true }
 
 [build-dependencies]
 substrate-wasm-builder = { optional = true, workspace = true, default-features = true }
@@ -52,6 +60,9 @@ std = [
 	"frame-system/std",
 	"log/std",
 	"node-primitives/std",
+	"pallet-grandpa-pq/std",
+	"pallet-im-online/std",
+	"pallet-pq-seal/std",
 	"pallet-example-mbm/std",
 	"pallet-example-tasks/std",
 	"polkadot-sdk/std",
@@ -59,6 +70,8 @@ std = [
 	"rand?/std",
 	"scale-info/std",
 	"serde_json/std",
+	"sp-consensus-grandpa/std",
+	"sp-consensus-pq-seal/std",
 	"sp-debug-derive/std",
 	"substrate-wasm-builder",
 ]
@@ -67,6 +80,8 @@ runtime-benchmarks = [
 	"frame-system/runtime-benchmarks",
 	"pallet-example-mbm/runtime-benchmarks",
 	"pallet-example-tasks/runtime-benchmarks",
+	"pallet-im-online/runtime-benchmarks",
+	"pallet-pq-seal/runtime-benchmarks",
 	"polkadot-sdk/runtime-benchmarks",
 	"rand",
 	"rand_pcg",
@@ -75,9 +90,14 @@ try-runtime = [
 	"frame-system/try-runtime",
 	"pallet-example-mbm/try-runtime",
 	"pallet-example-tasks/try-runtime",
+	"pallet-grandpa-pq/try-runtime",
+	"pallet-im-online/try-runtime",
+	"pallet-pq-seal/try-runtime",
 	"polkadot-sdk/try-runtime",
 ]
 experimental = [
 	"pallet-example-tasks/experimental",
 ]
 metadata-hash = ["substrate-wasm-builder/metadata-hash"]
+# PQ PoC: one-minute epochs.
+fast-epochs = []

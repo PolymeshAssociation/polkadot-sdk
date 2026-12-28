@@ -18,7 +18,7 @@
 
 use std::{collections::HashMap, marker::PhantomData, sync::Arc};
 
-use codec::Decode;
+use codec::{Decode, DecodeAll};
 use log::debug;
 use parking_lot::Mutex;
 
@@ -32,15 +32,18 @@ use sc_utils::mpsc::TracingUnboundedSender;
 use sp_api::{Core, RuntimeApiInfo};
 use sp_blockchain::BlockStatus;
 use sp_consensus::{BlockOrigin, Error as ConsensusError, SelectChain};
-use sp_consensus_grandpa::{ConsensusLog, GrandpaApi, ScheduledChange, SetId, GRANDPA_ENGINE_ID};
+use sp_consensus_grandpa::{
+	pq, ConsensusLog, GrandpaApi, ScheduledChange, SetId, GRANDPA_ENGINE_ID,
+};
 use sp_runtime::{
 	generic::OpaqueDigestItemId,
 	traits::{Block as BlockT, Header as HeaderT, NumberFor, Zero},
-	Justification,
+	EncodedJustification, Justification, Justifications,
 };
 
 use crate::{
-	authorities::{AuthoritySet, DelayKind, PendingChange, SharedAuthoritySet},
+	authorities::{AuthoritySet, DelayKind, PendingChange, PqSet, SharedAuthoritySet},
+	communication::pq::{verify_justification, PqVoters},
 	environment,
 	justification::GrandpaJustification,
 	notification::GrandpaJustificationSender,
@@ -148,7 +151,36 @@ where
 		// request made as part of initial sync but that means the justification
 		// wasn't part of the block and was requested asynchronously, probably
 		// makes sense to log in that case.
-		GrandpaBlockImport::import_justification(self, hash, number, justification, false, false)
+		GrandpaBlockImport::import_justification(
+			self,
+			hash,
+			number,
+			justification,
+			None,
+			false,
+			false,
+		)
+	}
+
+	async fn import_justifications(
+		&mut self,
+		hash: Block::Hash,
+		number: NumberFor<Block>,
+		justifications: Justifications,
+	) -> Result<(), Self::Error> {
+		let pq_justification = justifications.get(pq::ENGINE_ID).cloned();
+		let Some(justification) = justifications.into_justification(GRANDPA_ENGINE_ID) else {
+			return Ok(());
+		};
+		GrandpaBlockImport::import_justification(
+			self,
+			hash,
+			number,
+			(GRANDPA_ENGINE_ID, justification),
+			pq_justification,
+			false,
+			false,
+		)
 	}
 }
 
@@ -229,6 +261,13 @@ pub fn find_forced_change<B: BlockT>(
 	header.digest().convert_first(|l| l.try_to(id).and_then(filter_log))
 }
 
+/// Checks the given header for a post-quantum set change, which accompanies a standard or forced
+/// change, and extracts it.
+pub fn find_pq_set_change<B: BlockT>(header: &B::Header) -> Option<pq::PqSetChange> {
+	let id = OpaqueDigestItemId::Consensus(&pq::ENGINE_ID);
+	header.digest().convert_first(|l| l.try_to(id))
+}
+
 impl<BE, Block: BlockT, Client, SC> GrandpaBlockImport<BE, Block, Client, SC>
 where
 	NumberFor<Block>: finality_grandpa::BlockNumberOps,
@@ -248,6 +287,8 @@ where
 			return Some(change.clone());
 		}
 
+		let pq = || find_pq_set_change::<Block>(header).and_then(PqSet::from_change);
+
 		// check for forced change.
 		if let Some((median_last_finalized, change)) = find_forced_change::<Block>(header) {
 			return Some(PendingChange {
@@ -256,6 +297,7 @@ where
 				canon_height: *header.number(),
 				canon_hash: hash,
 				delay_kind: DelayKind::Best { median_last_finalized },
+				pq: pq(),
 			});
 		}
 
@@ -267,6 +309,7 @@ where
 			canon_height: *header.number(),
 			canon_hash: hash,
 			delay_kind: DelayKind::Finalized,
+			pq: pq(),
 		})
 	}
 
@@ -388,6 +431,7 @@ where
 						canon_hash,
 						set_id,
 						authorities: new_authorities.to_vec(),
+						pq: new_set.pq.clone(),
 					}
 				};
 				let old = ::std::mem::replace(guard.as_mut(), new_set);
@@ -494,12 +538,15 @@ where
 					.grandpa_authorities(hash)
 					.map_err(|e| ConsensusError::ClientImport(e.to_string()))?;
 				let set_id = self.current_set_id(hash)?;
+				let pq = crate::pq_set_at(self.inner.executor(), hash)
+					.map_err(|e| ConsensusError::ClientImport(e.to_string()))?;
 				let authority_set = AuthoritySet::new(
 					authorities.clone(),
 					set_id,
 					fork_tree::ForkTree::new(),
 					Vec::new(),
 					AuthoritySetChanges::empty(),
+					pq.clone(),
 				)
 				.ok_or_else(|| ConsensusError::ClientImport("Invalid authority list".into()))?;
 				*self.authority_set.inner_locked() = authority_set.clone();
@@ -510,8 +557,13 @@ where
 					|insert| self.inner.insert_aux(insert, []),
 				)
 				.map_err(|e| ConsensusError::ClientImport(e.to_string()))?;
-				let new_set =
-					NewAuthoritySet { canon_number: number, canon_hash: hash, set_id, authorities };
+				let new_set = NewAuthoritySet {
+					canon_number: number,
+					canon_hash: hash,
+					set_id,
+					authorities,
+					pq,
+				};
 				let _ = self
 					.send_voter_commands
 					.unbounded_send(VoterCommand::ChangeAuthorities(new_set));
@@ -688,6 +740,8 @@ where
 			_ => {},
 		}
 
+		let pq_justification =
+			justifications.as_ref().and_then(|just| just.get(pq::ENGINE_ID).cloned());
 		let grandpa_justification =
 			justifications.and_then(|just| just.into_justification(GRANDPA_ENGINE_ID));
 
@@ -703,6 +757,7 @@ where
 						hash,
 						number,
 						(GRANDPA_ENGINE_ID, justification),
+						pq_justification,
 						needs_justification,
 						initial_sync,
 					);
@@ -814,12 +869,15 @@ where
 	/// Import a block justification and finalize the block.
 	///
 	/// If `enacts_change` is set to true, then finalizing this block *must*
-	/// enact an authority set change, the function will panic otherwise.
+	/// enact an authority set change, the function will panic otherwise. For a set in phase
+	/// `Shadow` or above `pq_justification` is checked and stored when valid; under `Required`
+	/// the import fails without a valid one.
 	fn import_justification(
 		&self,
 		hash: Block::Hash,
 		number: NumberFor<Block>,
 		justification: Justification,
+		pq_justification: Option<EncodedJustification>,
 		enacts_change: bool,
 		initial_sync: bool,
 	) -> Result<(), ConsensusError> {
@@ -851,6 +909,8 @@ where
 			Ok(justification) => justification,
 		};
 
+		let pq_justification = self.check_pq_justification(&justification, pq_justification)?;
+
 		let result = environment::finalize_block(
 			self.inner.clone(),
 			&self.authority_set,
@@ -858,6 +918,7 @@ where
 			hash,
 			number,
 			justification.into(),
+			pq_justification,
 			initial_sync,
 			Some(&self.justification_sender),
 			self.telemetry.clone(),
@@ -897,5 +958,41 @@ where
 		}
 
 		Ok(())
+	}
+
+	/// The post-quantum justification of `justification`, for the current set. `None` for a set
+	/// in phase `Off`, or in `Shadow` without a valid one. Under `Required` a missing one is
+	/// `OutdatedJustification`, so the justification is asked of another peer.
+	fn check_pq_justification(
+		&self,
+		justification: &GrandpaJustification<Block>,
+		pq_justification: Option<EncodedJustification>,
+	) -> Result<Option<pq::PqJustification>, ConsensusError> {
+		let voters = {
+			let set = self.authority_set.inner();
+			PqVoters::new(set.set_id, &set.current_authorities, set.pq.as_ref())
+		};
+		let Some(voters) = voters else { return Ok(None) };
+		let decoded =
+			pq_justification.map(|encoded| pq::PqJustification::decode_all(&mut &encoded[..]).ok());
+		match decoded {
+			Some(Some(pq_justification))
+				if verify_justification(&voters, justification, &pq_justification) =>
+			{
+				Ok(Some(pq_justification))
+			},
+			Some(_) if voters.required() => {
+				Err(ConsensusError::ClientImport("Invalid post-quantum justification".into()))
+			},
+			None if voters.required() => {
+				debug!(
+					target: LOG_TARGET,
+					"Justification for block #{} lacks its post-quantum justification",
+					justification.target().0,
+				);
+				Err(ConsensusError::OutdatedJustification)
+			},
+			_ => Ok(None),
+		}
 	}
 }

@@ -129,6 +129,7 @@ where
 				finalized_hash,
 				finalized_number,
 				(round, commit).into(),
+				None,
 				false,
 				justification_sender.as_ref(),
 				telemetry.clone(),
@@ -188,10 +189,11 @@ where
 		..
 	} = link;
 
-	let network = NetworkBridge::new(
+	let (network, _) = NetworkBridge::new(
 		network,
 		sync,
 		notification_service,
+		None,
 		config.clone(),
 		persistent_data.set_state.clone(),
 		None,
@@ -276,6 +278,7 @@ where
 		let (global_in, _) = global_communication(
 			set_id,
 			&voters,
+			None,
 			self.client.clone(),
 			&self.network,
 			self.keystore.as_ref(),
@@ -442,8 +445,10 @@ mod tests {
 		let voters = vec![(sp_keyring::Ed25519Keyring::Alice.public().into(), 1)];
 
 		let persistent_data =
-			aux_schema::load_persistent(&*backend, client.info().genesis_hash, 0, || Ok(voters))
-				.unwrap();
+			aux_schema::load_persistent(&*backend, client.info().genesis_hash, 0, || {
+				Ok((voters, None))
+			})
+			.unwrap();
 
 		let (_tx, voter_command_rx) = tracing_unbounded("test_mpsc_voter_command", 100_000);
 

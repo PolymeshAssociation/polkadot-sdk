@@ -35,16 +35,22 @@ pub fn create_heartbeat<T: Config>(
 	(
 		crate::Heartbeat<frame_system::pallet_prelude::BlockNumberFor<T>>,
 		<T::AuthorityId as RuntimeAppPublic>::Signature,
+		Option<Box<<T::PqAuthorityId as RuntimeAppPublic>::Signature>>,
 	),
 	&'static str,
 > {
 	let mut keys = Vec::new();
+	let mut pq_keys = Vec::new();
 	for _ in 0..k {
 		keys.push(T::AuthorityId::generate_pair(None));
+		pq_keys.push(T::PqAuthorityId::generate_pair(None));
 	}
 	let bounded_keys = WeakBoundedVec::<_, T::MaxKeys>::try_from(keys.clone())
 		.map_err(|()| "More than the maximum number of keys provided")?;
 	Keys::<T>::put(bounded_keys);
+	let bounded_pq_keys = WeakBoundedVec::<_, T::MaxKeys>::try_from(pq_keys.clone())
+		.map_err(|()| "More than the maximum number of keys provided")?;
+	PqKeys::<T>::put(bounded_pq_keys);
 
 	let input_heartbeat = Heartbeat {
 		block_number: frame_system::pallet_prelude::BlockNumberFor::<T>::zero(),
@@ -56,8 +62,11 @@ pub fn create_heartbeat<T: Config>(
 	let encoded_heartbeat = input_heartbeat.encode();
 	let authority_id = keys.get((k - 1) as usize).ok_or("out of range")?;
 	let signature = authority_id.sign(&encoded_heartbeat).ok_or("couldn't make signature")?;
+	let pq_key = pq_keys.get((k - 1) as usize).ok_or("out of range")?;
+	let pq_signature =
+		pq_key.sign(&pq_payload(&input_heartbeat)).ok_or("couldn't make PQ signature")?;
 
-	Ok((input_heartbeat, signature))
+	Ok((input_heartbeat, signature, Some(Box::new(pq_signature))))
 }
 
 #[benchmarks]
@@ -66,10 +75,10 @@ mod benchmarks {
 
 	#[benchmark(extra)]
 	fn heartbeat(k: Linear<1, { <T as Config>::MaxKeys::get() }>) -> Result<(), BenchmarkError> {
-		let (input_heartbeat, signature) = create_heartbeat::<T>(k)?;
+		let (input_heartbeat, signature, pq_signature) = create_heartbeat::<T>(k)?;
 
 		#[extrinsic_call]
-		_(RawOrigin::None, input_heartbeat, signature);
+		_(RawOrigin::None, input_heartbeat, signature, pq_signature);
 
 		Ok(())
 	}
@@ -78,8 +87,8 @@ mod benchmarks {
 	fn validate_unsigned(
 		k: Linear<1, { <T as Config>::MaxKeys::get() }>,
 	) -> Result<(), BenchmarkError> {
-		let (input_heartbeat, signature) = create_heartbeat::<T>(k)?;
-		let call = Call::heartbeat { heartbeat: input_heartbeat, signature };
+		let (input_heartbeat, signature, pq_signature) = create_heartbeat::<T>(k)?;
+		let call = Call::heartbeat { heartbeat: input_heartbeat, signature, pq_signature };
 
 		#[block]
 		{
@@ -94,14 +103,20 @@ mod benchmarks {
 	fn validate_unsigned_and_then_heartbeat(
 		k: Linear<1, { <T as Config>::MaxKeys::get() }>,
 	) -> Result<(), BenchmarkError> {
-		let (input_heartbeat, signature) = create_heartbeat::<T>(k)?;
-		let call = Call::heartbeat { heartbeat: input_heartbeat, signature };
+		let (input_heartbeat, signature, pq_signature) = create_heartbeat::<T>(k)?;
+		let call = Call::heartbeat {
+			heartbeat: input_heartbeat.clone(),
+			signature,
+			pq_signature: pq_signature.clone(),
+		};
 		let call_enc = call.encode();
 
+		// The PQ check runs explicitly, so the weight covers it whatever `T::PqPhase` is.
 		#[block]
 		{
 			Pallet::<T>::validate_unsigned(TransactionSource::InBlock, &call)
 				.map_err(<&str>::from)?;
+			Pallet::<T>::check_pq_signature(&input_heartbeat, &pq_signature)?;
 			<Call<T> as Decode>::decode(&mut &*call_enc)
 				.expect("call is encoded above, encoding must be correct")
 				.dispatch_bypass_filter(RawOrigin::None.into())?;

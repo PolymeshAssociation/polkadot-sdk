@@ -45,7 +45,11 @@ fn should_submit_unsigned_transaction() {
 			validators_len: 0,
 		};
 
-		let call = pallet_im_online::Call::heartbeat { heartbeat: heartbeat_data, signature };
+		let call = pallet_im_online::Call::heartbeat {
+			heartbeat: heartbeat_data,
+			signature,
+			pq_signature: None,
+		};
 		let xt = generic::UncheckedExtrinsic::new_bare(call.into()).into();
 		SubmitTransaction::<Runtime, pallet_im_online::Call<Runtime>>::submit_transaction(xt)
 			.unwrap();

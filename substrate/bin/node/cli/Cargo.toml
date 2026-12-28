@@ -56,6 +56,9 @@ futures = { workspace = true }
 jsonrpsee = { features = ["server"], workspace = true }
 kitchensink-runtime = { workspace = true }
 log = { workspace = true, default-features = true }
+sc-consensus-grandpa = { workspace = true }
+sc-consensus-pq-seal = { workspace = true }
+sp-consensus-pq-seal = { workspace = true }
 node-inspect = { optional = true, workspace = true, default-features = true }
 node-primitives = { default-features = true, workspace = true }
 node-rpc = { workspace = true }
@@ -103,3 +106,10 @@ try-runtime = [
 	"polkadot-sdk/try-runtime",
 	"substrate-cli-test-utils/try-runtime",
 ]
+# PQ PoC: one-minute epochs.
+fast-epochs = ["kitchensink-runtime/fast-epochs"]
+# PoC attacker node: proposes blocks whose PQ seal has one flipped byte, and signs GRANDPA votes
+# with post-quantum signatures that have one flipped byte.
+pq-attack = ["sc-consensus-grandpa/pq-attack", "sc-consensus-pq-seal/pq-attack"]
+# PoC attacker node: proposes blocks without a PQ seal.
+pq-attack-unsealed = ["sc-consensus-pq-seal/pq-attack-unsealed"]

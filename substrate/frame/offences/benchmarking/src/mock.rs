@@ -156,6 +156,8 @@ impl pallet_staking::Config for Test {
 
 impl pallet_im_online::Config for Test {
 	type AuthorityId = UintAuthorityId;
+	type PqAuthorityId = UintAuthorityId;
+	type PqPhase = ();
 	type RuntimeEvent = RuntimeEvent;
 	type ValidatorSet = Historical;
 	type NextSessionRotation = pallet_session::PeriodicSessions<Period, Offset>;

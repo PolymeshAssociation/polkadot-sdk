@@ -23,6 +23,8 @@ mod bls381;
 mod ecdsa;
 #[cfg(test)]
 mod ed25519;
+#[cfg(all(test, any(feature = "ml-dsa-65", feature = "fn-dsa-512")))]
+mod pq;
 #[cfg(test)]
 mod sr25519;
 

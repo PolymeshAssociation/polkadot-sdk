@@ -84,7 +84,7 @@ pub mod weights;
 
 extern crate alloc;
 
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
 use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
 use frame_support::{
 	pallet_prelude::*,
@@ -101,6 +101,7 @@ use frame_system::{
 pub use pallet::*;
 use scale_info::TypeInfo;
 use sp_application_crypto::RuntimeAppPublic;
+pub use sp_consensus_pq_seal::PqPhase;
 use sp_runtime::{
 	offchain::storage::{MutateStorageError, StorageRetrievalError, StorageValueRef},
 	traits::{AtLeast32BitUnsigned, Convert, Saturating, TrailingZeroInput},
@@ -128,6 +129,32 @@ pub mod sr25519 {
 
 	/// An i'm online identifier using sr25519 as its crypto.
 	pub type AuthorityId = app_sr25519::Public;
+}
+
+/// Key type of the post-quantum heartbeat key.
+pub const IM_ONLINE_PQ: sp_core::crypto::KeyTypeId = sp_core::crypto::KeyTypeId(*b"impq");
+
+/// Domain tag prefixed to the encoded heartbeat before the post-quantum signature.
+pub const PQ_SIGNING_TAG: &[u8] = b"substrate:imonline-pq";
+
+/// ML-DSA-65 post-quantum heartbeat key, under [`IM_ONLINE_PQ`].
+#[cfg(feature = "ml-dsa-65")]
+pub mod ml_dsa65 {
+	mod app_ml_dsa65 {
+		use sp_application_crypto::{app_crypto, ml_dsa65};
+		app_crypto!(ml_dsa65, super::super::IM_ONLINE_PQ);
+	}
+
+	sp_application_crypto::with_pair! {
+		/// A post-quantum heartbeat key pair.
+		pub type AuthorityPair = app_ml_dsa65::Pair;
+	}
+
+	/// A post-quantum heartbeat signature.
+	pub type AuthoritySignature = app_ml_dsa65::Signature;
+
+	/// A post-quantum heartbeat key.
+	pub type AuthorityId = app_ml_dsa65::Public;
 }
 
 pub mod ed25519 {
@@ -270,6 +297,14 @@ pub mod pallet {
 			+ MaybeSerializeDeserialize
 			+ MaxEncodedLen;
 
+		/// The post-quantum heartbeat key of an authority, signing beside [`Config::AuthorityId`].
+		type PqAuthorityId: Member + Parameter + RuntimeAppPublic + Ord + MaxEncodedLen;
+
+		/// The phase that decides whether the post-quantum signature is checked: not under
+		/// [`PqPhase::Off`], checked and logged outside block execution under [`PqPhase::Shadow`],
+		/// required from [`PqPhase::Required`] on.
+		type PqPhase: Get<PqPhase>;
+
 		/// The maximum number of keys that can be added.
 		type MaxKeys: Get<u32>;
 
@@ -348,6 +383,15 @@ pub mod pallet {
 	pub type Keys<T: Config> =
 		StorageValue<_, WeakBoundedVec<T::AuthorityId, T::MaxKeys>, ValueQuery>;
 
+	/// The post-quantum keys of the authorities in [`Keys`], in the same order.
+	#[pallet::storage]
+	pub type PqKeys<T: Config> =
+		StorageValue<_, WeakBoundedVec<T::PqAuthorityId, T::MaxKeys>, ValueQuery>;
+
+	/// Number of [`Pallet::pq_placeholder`] keys among the current and queued post-quantum keys.
+	#[pallet::storage]
+	pub type PqPlaceholderKeys<T: Config> = StorageValue<_, u32, ValueQuery>;
+
 	/// For each session index, we keep a mapping of `SessionIndex` and `AuthIndex`.
 	#[pallet::storage]
 	pub type ReceivedHeartbeats<T: Config> =
@@ -396,6 +440,7 @@ pub mod pallet {
 			// since signature verification is done in `validate_unsigned`
 			// we can skip doing it here again.
 			_signature: <T::AuthorityId as RuntimeAppPublic>::Signature,
+			_pq_signature: Option<Box<<T::PqAuthorityId as RuntimeAppPublic>::Signature>>,
 		) -> DispatchResult {
 			ensure_none(origin)?;
 
@@ -451,8 +496,8 @@ pub mod pallet {
 	impl<T: Config> ValidateUnsigned for Pallet<T> {
 		type Call = Call<T>;
 
-		fn validate_unsigned(_source: TransactionSource, call: &Self::Call) -> TransactionValidity {
-			if let Call::heartbeat { heartbeat, signature } = call {
+		fn validate_unsigned(source: TransactionSource, call: &Self::Call) -> TransactionValidity {
+			if let Call::heartbeat { heartbeat, signature, pq_signature } = call {
 				if <Pallet<T>>::is_online(heartbeat.authority_index) {
 					// we already received a heartbeat for this authority
 					return InvalidTransaction::Stale.into();
@@ -481,6 +526,27 @@ pub mod pallet {
 
 				if !signature_valid {
 					return InvalidTransaction::BadProof.into();
+				}
+
+				match T::PqPhase::get() {
+					PqPhase::Off => {},
+					// Outside block execution only, so a node-local result never reaches state.
+					PqPhase::Shadow if source == TransactionSource::InBlock => {},
+					PqPhase::Shadow => {
+						if let Err(reason) = Self::check_pq_signature(heartbeat, pq_signature) {
+							log::warn!(
+								target: "runtime::im-online",
+								"Accepting heartbeat of authority {} in phase Shadow: {}",
+								heartbeat.authority_index,
+								reason,
+							);
+						}
+					},
+					PqPhase::Required => {
+						if Self::check_pq_signature(heartbeat, pq_signature).is_err() {
+							return InvalidTransaction::BadProof.into();
+						}
+					},
 				}
 
 				ValidTransaction::with_tag_prefix("ImOnline")
@@ -602,6 +668,7 @@ impl<T: Config> Pallet<T> {
 			Self::send_single_heartbeat(
 				authority_index,
 				key,
+				Self::local_pq_key(authority_index),
 				session_index,
 				block_number,
 				validators_len,
@@ -612,6 +679,7 @@ impl<T: Config> Pallet<T> {
 	fn send_single_heartbeat(
 		authority_index: u32,
 		key: T::AuthorityId,
+		pq_key: Option<T::PqAuthorityId>,
 		session_index: SessionIndex,
 		block_number: BlockNumberFor<T>,
 		validators_len: u32,
@@ -622,8 +690,14 @@ impl<T: Config> Pallet<T> {
 				Heartbeat { block_number, session_index, authority_index, validators_len };
 
 			let signature = key.sign(&heartbeat.encode()).ok_or(OffchainErr::FailedSigning)?;
+			let pq_signature = match pq_key {
+				Some(pq_key) if T::PqPhase::get() != PqPhase::Off => Some(Box::new(
+					pq_key.sign(&pq_payload(&heartbeat)).ok_or(OffchainErr::FailedSigning)?,
+				)),
+				_ => None,
+			};
 
-			Ok(Call::heartbeat { heartbeat, signature })
+			Ok(Call::heartbeat { heartbeat, signature, pq_signature })
 		};
 
 		if Self::is_online(authority_index) {
@@ -672,6 +746,56 @@ impl<T: Config> Pallet<T> {
 				.ok()
 				.map(|location| (index as u32, local_keys[location].clone()))
 		})
+	}
+
+	/// The post-quantum key of authority `authority_index`, if the local keystore holds it.
+	fn local_pq_key(authority_index: u32) -> Option<T::PqAuthorityId> {
+		let key = PqKeys::<T>::get().get(authority_index as usize)?.clone();
+		T::PqAuthorityId::all().contains(&key).then_some(key)
+	}
+
+	/// Checks `pq_signature` on `heartbeat` against the post-quantum key of its authority.
+	pub fn check_pq_signature(
+		heartbeat: &Heartbeat<BlockNumberFor<T>>,
+		pq_signature: &Option<Box<<T::PqAuthorityId as RuntimeAppPublic>::Signature>>,
+	) -> Result<(), &'static str> {
+		let signature = pq_signature.as_ref().ok_or("no PQ signature")?;
+		let keys = PqKeys::<T>::get();
+		let key = keys.get(heartbeat.authority_index as usize).ok_or("no PQ key")?;
+		if key.verify(&pq_payload(heartbeat), signature.as_ref()) {
+			Ok(())
+		} else {
+			Err("invalid PQ signature")
+		}
+	}
+
+	/// The post-quantum key an upgrade gives validator `who` before it sets its own. It is
+	/// `placeholder_bytes` over the key type and the encoded `who`, decoded as the key.
+	pub fn pq_placeholder(who: &T::AccountId) -> T::PqAuthorityId {
+		let raw = sp_application_crypto::placeholder_bytes(
+			&T::PqAuthorityId::ID.0,
+			&who.encode(),
+			T::PqAuthorityId::max_encoded_len(),
+		);
+		T::PqAuthorityId::decode(&mut &raw[..]).expect("a key decodes from its encoded length; qed")
+	}
+
+	/// The keys of `validators`, and how many of them are placeholders.
+	fn pq_keys_and_placeholders<'a, I>(validators: I) -> (Vec<T::PqAuthorityId>, u32)
+	where
+		I: Iterator<Item = (&'a T::AccountId, T::PqAuthorityId)>,
+		T::AccountId: 'a,
+	{
+		let mut placeholders = 0u32;
+		let keys = validators
+			.map(|(who, key)| {
+				if key == Self::pq_placeholder(who) {
+					placeholders += 1;
+				}
+				key
+			})
+			.collect();
+		(keys, placeholders)
 	}
 
 	fn with_heartbeat_lock<R>(
@@ -739,6 +863,48 @@ impl<T: Config> Pallet<T> {
 
 impl<T: Config> sp_runtime::BoundToRuntimeAppPublic for Pallet<T> {
 	type Public = T::AuthorityId;
+}
+
+/// The message signed by the post-quantum heartbeat key.
+pub fn pq_payload<BlockNumber: PartialEq + Eq + Decode + Encode>(
+	heartbeat: &Heartbeat<BlockNumber>,
+) -> Vec<u8> {
+	[PQ_SIGNING_TAG, &heartbeat.encode()].concat()
+}
+
+/// Session handler of the post-quantum heartbeat keys, a `SessionKeys` field beside the pallet.
+pub struct PqKeyHandler<T>(core::marker::PhantomData<T>);
+
+impl<T: Config> sp_runtime::BoundToRuntimeAppPublic for PqKeyHandler<T> {
+	type Public = T::PqAuthorityId;
+}
+
+impl<T: Config> OneSessionHandler<T::AccountId> for PqKeyHandler<T> {
+	type Key = T::PqAuthorityId;
+
+	fn on_genesis_session<'a, I: 'a>(validators: I)
+	where
+		I: Iterator<Item = (&'a T::AccountId, T::PqAuthorityId)>,
+	{
+		let (keys, placeholders) = Pallet::<T>::pq_keys_and_placeholders(validators);
+		PqKeys::<T>::put(WeakBoundedVec::force_from(keys, None));
+		PqPlaceholderKeys::<T>::put(placeholders.saturating_mul(2));
+	}
+
+	fn on_new_session<'a, I: 'a>(_changed: bool, validators: I, queued_validators: I)
+	where
+		I: Iterator<Item = (&'a T::AccountId, T::PqAuthorityId)>,
+	{
+		let (keys, current) = Pallet::<T>::pq_keys_and_placeholders(validators);
+		let (_, queued) = Pallet::<T>::pq_keys_and_placeholders(queued_validators);
+		PqKeys::<T>::put(WeakBoundedVec::force_from(
+			keys,
+			Some("Warning: The session has more PQ heartbeat keys than expected."),
+		));
+		PqPlaceholderKeys::<T>::put(current.saturating_add(queued));
+	}
+
+	fn on_disabled(_validator_index: u32) {}
 }
 
 impl<T: Config> OneSessionHandler<T::AccountId> for Pallet<T> {

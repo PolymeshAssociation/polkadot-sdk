@@ -32,6 +32,9 @@ use sp_authority_discovery::AuthorityId as AuthorityDiscoveryId;
 use sp_consensus_babe::AuthorityId as BabeId;
 use sp_consensus_beefy::ecdsa_crypto::AuthorityId as BeefyId;
 use sp_consensus_grandpa::AuthorityId as GrandpaId;
+use pallet_im_online::ml_dsa65::AuthorityId as ImOnlinePqId;
+use sp_consensus_grandpa::pq::AuthorityId as GrandpaPqId;
+use sp_consensus_pq_seal::AuthorityId as PqSealId;
 use sp_core::{crypto::get_public_from_string_or_panic, sr25519};
 use sp_genesis_builder::PresetId;
 use sp_keyring::Sr25519Keyring;
@@ -106,6 +109,8 @@ pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
 	// Note: Can't use `Sr25519Keyring::Alice.to_seed()` because the seed comes with `//`.
 	let (alice_stash, alice, alice_session_keys) = authority_keys_from_seed("Alice");
 	let (bob_stash, _bob, bob_session_keys) = authority_keys_from_seed("Bob");
+	let (charlie_stash, _charlie, charlie_session_keys) = authority_keys_from_seed("Charlie");
+	let (dave_stash, _dave, dave_session_keys) = authority_keys_from_seed("Dave");
 
 	let endowed = well_known_including_eth_accounts();
 
@@ -124,10 +129,17 @@ pub fn get_preset(id: &PresetId) -> Option<Vec<u8>> {
 				// at genesis.
 				(alice_stash.clone(), alice_stash.clone(), alice_session_keys),
 				(bob_stash.clone(), bob_stash.clone(), bob_session_keys),
+				(charlie_stash.clone(), charlie_stash.clone(), charlie_session_keys),
+				(dave_stash.clone(), dave_stash.clone(), dave_session_keys),
 			],
 			alice,
 			endowed,
-			vec![validator(alice_stash), validator(bob_stash)],
+			vec![
+				validator(alice_stash),
+				validator(bob_stash),
+				validator(charlie_stash),
+				validator(dave_stash),
+			],
 		),
 		_ => return None,
 	};
@@ -202,8 +214,21 @@ pub fn session_keys(
 	authority_discovery: AuthorityDiscoveryId,
 	mixnet: MixnetId,
 	beefy: BeefyId,
+	pq_seal: PqSealId,
+	im_online_pq: ImOnlinePqId,
+	grandpa_pq: GrandpaPqId,
 ) -> SessionKeys {
-	SessionKeys { grandpa, babe, im_online, authority_discovery, mixnet, beefy }
+	SessionKeys {
+		grandpa,
+		babe,
+		im_online,
+		authority_discovery,
+		mixnet,
+		beefy,
+		pq_seal,
+		im_online_pq,
+		grandpa_pq,
+	}
 }
 
 /// We have this method as there is no straight forward way to convert the
@@ -218,5 +243,8 @@ pub fn session_keys_from_seed(seed: &str) -> SessionKeys {
 		get_public_from_string_or_panic::<AuthorityDiscoveryId>(seed),
 		get_public_from_string_or_panic::<MixnetId>(seed),
 		get_public_from_string_or_panic::<BeefyId>(seed),
+		get_public_from_string_or_panic::<PqSealId>(seed),
+		get_public_from_string_or_panic::<ImOnlinePqId>(seed),
+		get_public_from_string_or_panic::<GrandpaPqId>(seed),
 	)
 }

@@ -102,7 +102,10 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
 	result.execute_with(|| {
 		for i in 1..=6 {
 			System::inc_providers(&i);
-			assert_eq!(Session::set_keys(RuntimeOrigin::signed(i), (i - 1).into(), vec![]), Ok(()));
+			assert_eq!(
+				Session::set_keys(RuntimeOrigin::signed(i), Box::new((i - 1).into()), vec![]),
+				Ok(())
+			);
 		}
 	});
 	result
@@ -186,8 +189,14 @@ impl frame_support::traits::EstimateNextSessionRotation<u64> for TestNextSession
 	}
 }
 
+parameter_types! {
+	pub static MockPqPhase: crate::PqPhase = crate::PqPhase::Off;
+}
+
 impl Config for Runtime {
 	type AuthorityId = UintAuthorityId;
+	type PqAuthorityId = UintAuthorityId;
+	type PqPhase = MockPqPhase;
 	type RuntimeEvent = RuntimeEvent;
 	type ValidatorSet = Historical;
 	type NextSessionRotation = TestNextSessionRotation;

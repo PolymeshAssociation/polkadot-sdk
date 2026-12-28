@@ -96,7 +96,7 @@ use sc_network_gossip::{MessageIntent, ValidatorContext};
 use sc_network_types::PeerId;
 use sc_telemetry::{telemetry, TelemetryHandle, CONSENSUS_DEBUG};
 use sc_utils::mpsc::{tracing_unbounded, TracingUnboundedReceiver, TracingUnboundedSender};
-use sp_consensus_grandpa::AuthorityId;
+use sp_consensus_grandpa::{AuthorityId, RoundNumber};
 use sp_runtime::traits::{Block as BlockT, NumberFor, Zero};
 
 use super::{benefit, cost, Round, SetId, NEIGHBOR_REBROADCAST_PERIOD};
@@ -107,7 +107,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-const REBROADCAST_AFTER: Duration = Duration::from_secs(60 * 5);
+pub(super) const REBROADCAST_AFTER: Duration = Duration::from_secs(60 * 5);
 const CATCH_UP_REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const CATCH_UP_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Maximum number of rounds we are behind a peer before issuing a
@@ -136,7 +136,7 @@ type Report = (PeerId, ReputationChange);
 
 /// An outcome of examining a message.
 #[derive(Debug, PartialEq, Clone, Copy)]
-enum Consider {
+pub(super) enum Consider {
 	/// Accept the message.
 	Accept,
 	/// Message is too early. Reject.
@@ -703,7 +703,7 @@ enum PendingCatchUp {
 	/// Pending catch up request which has not been answered yet.
 	Requesting { who: PeerId, request: CatchUpRequestMessage, instant: Instant },
 	/// Pending catch up request that was answered and is being processed.
-	Processing { instant: Instant },
+	Processing { who: PeerId, request: CatchUpRequestMessage, instant: Instant },
 }
 
 /// Configuration for the round catch-up mechanism.
@@ -886,6 +886,59 @@ impl<Block: BlockT> Inner<Block> {
 			.unwrap_or(Consider::RejectOutOfScope)
 	}
 
+	/// Whether a round message under `topic` may go to `who`, by the rule `message_allowed`
+	/// applies to round topics. `MessageIntent::PeriodicRebroadcast` is left to the caller.
+	fn vote_allowed(&self, who: &PeerId, intent: MessageIntent, topic: &Block::Hash) -> bool {
+		let Some(peer) = self.peers.peer(who) else { return false };
+		let Some((Some(round), set_id)) = self.live_topics.topic_info(topic) else {
+			return false;
+		};
+		if let MessageIntent::Broadcast = intent {
+			if !self.round_message_allowed(who) {
+				return false;
+			}
+		}
+		peer.view.consider_vote(round, set_id) == Consider::Accept
+	}
+
+	/// Whether a commit of set `set_id` for block `number` may go to `who`, by the rule
+	/// `message_allowed` applies to commits other than the best-commit check.
+	fn commit_allowed(
+		&self,
+		who: &PeerId,
+		intent: MessageIntent,
+		set_id: SetId,
+		number: NumberFor<Block>,
+	) -> bool {
+		let Some(peer) = self.peers.peer(who) else { return false };
+		if let MessageIntent::Broadcast = intent {
+			if !self.global_message_allowed(who) {
+				return false;
+			}
+		}
+		peer.view.consider_global(set_id, number) == Consider::Accept
+	}
+
+	/// Whether a commit of set `set_id` for block `number` is in the current set and not below
+	/// the best commit.
+	fn commit_live(&self, set_id: SetId, number: NumberFor<Block>) -> bool {
+		self.local_view.as_ref().map_or(false, |view| {
+			view.set_id == set_id && view.last_commit_height().map_or(true, |best| number >= *best)
+		})
+	}
+
+	/// Whether a catch-up of set `set_id` for round `round` from `who` answers the pending
+	/// request.
+	fn catch_up_expected(&self, who: &PeerId, set_id: SetId, round: RoundNumber) -> bool {
+		match &self.pending_catch_up {
+			PendingCatchUp::Requesting { who: peer, request, .. } |
+			PendingCatchUp::Processing { who: peer, request, .. } => {
+				peer == who && request.set_id == set_id && request.round.0 <= round
+			},
+			PendingCatchUp::None => false,
+		}
+	}
+
 	fn cost_past_rejection(
 		&self,
 		_who: &PeerId,
@@ -1014,7 +1067,11 @@ impl<Block: BlockT> Inner<Block> {
 				// move request to pending processing state, we won't push out
 				// any catch up requests until we import this one (either with a
 				// success or failure).
-				self.pending_catch_up = PendingCatchUp::Processing { instant: *instant };
+				self.pending_catch_up = PendingCatchUp::Processing {
+					who: *peer,
+					request: request.clone(),
+					instant: *instant,
+				};
 
 				// always discard catch up messages, they're point-to-point
 				let topic = super::global_topic::<Block>(full.set_id.0);
@@ -1325,6 +1382,15 @@ pub(super) struct GossipValidator<Block: BlockT> {
 	report_sender: TracingUnboundedSender<PeerReport>,
 	metrics: Option<Metrics>,
 	telemetry: Option<TelemetryHandle>,
+	/// Takes each catch-up sent in reply to a request, with its peer, for `/grandpa-pq/1`.
+	catch_up_replies: parking_lot::Mutex<Option<TracingUnboundedSender<CatchUpReply<Block>>>>,
+}
+
+/// A catch-up sent to a peer in reply to its request.
+pub(super) struct CatchUpReply<Block: BlockT> {
+	pub(super) who: PeerId,
+	pub(super) set_id: SetId,
+	pub(super) catch_up: CatchUp<Block::Header>,
 }
 
 impl<Block: BlockT> GossipValidator<Block> {
@@ -1353,6 +1419,7 @@ impl<Block: BlockT> GossipValidator<Block> {
 			report_sender: tx,
 			metrics,
 			telemetry,
+			catch_up_replies: parking_lot::Mutex::new(None),
 		};
 
 		(val, rx)
@@ -1409,6 +1476,66 @@ impl<Block: BlockT> GossipValidator<Block> {
 		let _ = self.report_sender.unbounded_send(PeerReport { who, cost_benefit });
 	}
 
+	/// Whether a vote of `round` in set `set_id` is in the local view.
+	pub(super) fn consider_vote(&self, round: Round, set_id: SetId) -> Consider {
+		self.inner.read().consider_vote(round, set_id)
+	}
+
+	/// Whether a message under the round topic `topic` may go to `who`, by the rule for votes.
+	pub(super) fn vote_allowed(
+		&self,
+		who: &PeerId,
+		intent: MessageIntent,
+		topic: &Block::Hash,
+	) -> bool {
+		self.inner.read().vote_allowed(who, intent, topic)
+	}
+
+	/// Whether `topic` is the topic of a round whose messages are kept.
+	pub(super) fn round_topic_live(&self, topic: &Block::Hash) -> bool {
+		matches!(self.inner.read().live_topics.topic_info(topic), Some((Some(_), _)))
+	}
+
+	/// Whether a commit of set `set_id` for block `number` is in the local view.
+	pub(super) fn consider_global(&self, set_id: SetId, number: NumberFor<Block>) -> Consider {
+		self.inner.read().consider_global(set_id, number)
+	}
+
+	/// Whether a commit of set `set_id` for block `number` may go to `who`.
+	pub(super) fn commit_allowed(
+		&self,
+		who: &PeerId,
+		intent: MessageIntent,
+		set_id: SetId,
+		number: NumberFor<Block>,
+	) -> bool {
+		self.inner.read().commit_allowed(who, intent, set_id, number)
+	}
+
+	/// Whether a commit of set `set_id` for block `number` is kept.
+	pub(super) fn commit_live(&self, set_id: SetId, number: NumberFor<Block>) -> bool {
+		self.inner.read().commit_live(set_id, number)
+	}
+
+	/// Whether a catch-up of set `set_id` for round `round` from `who` answers the pending
+	/// request.
+	pub(super) fn catch_up_expected(
+		&self,
+		who: &PeerId,
+		set_id: SetId,
+		round: RoundNumber,
+	) -> bool {
+		self.inner.read().catch_up_expected(who, set_id, round)
+	}
+
+	/// Sends each catch-up this validator sends in reply to a request to `replies`.
+	pub(super) fn set_catch_up_replies(
+		&self,
+		replies: TracingUnboundedSender<CatchUpReply<Block>>,
+	) {
+		*self.catch_up_replies.lock() = Some(replies);
+	}
+
 	pub(super) fn do_validate(
 		&self,
 		who: &PeerId,
@@ -1453,6 +1580,16 @@ impl<Block: BlockT> GossipValidator<Block> {
 					message_name = Some("catch_up_request");
 					let (reply, action) =
 						self.inner.write().handle_catch_up_request(who, request, &self.set_state);
+
+					if let (Some(GossipMessage::CatchUp(full)), Some(replies)) =
+						(&reply, &*self.catch_up_replies.lock())
+					{
+						let _ = replies.unbounded_send(CatchUpReply {
+							who: *who,
+							set_id: full.set_id,
+							catch_up: full.message.clone(),
+						});
+					}
 
 					peer_reply = reply;
 					action

@@ -497,7 +497,7 @@ impl ExtBuilder {
 				pallet_balances::Pallet::<T>::mint_into(&v, INITIAL_BALANCE).unwrap();
 				pallet_session::Pallet::<T>::set_keys(
 					RuntimeOrigin::signed(v),
-					UintAuthorityId(v),
+					Box::new(UintAuthorityId(v)),
 					Vec::new(),
 				)
 				.unwrap();

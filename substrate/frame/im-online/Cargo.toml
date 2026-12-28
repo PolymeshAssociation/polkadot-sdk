@@ -24,6 +24,7 @@ log = { workspace = true }
 pallet-authorship = { workspace = true }
 scale-info = { features = ["derive", "serde"], workspace = true }
 sp-application-crypto = { features = ["serde"], workspace = true }
+sp-consensus-pq-seal = { workspace = true }
 sp-core = { features = ["serde"], workspace = true }
 sp-io = { workspace = true }
 sp-runtime = { features = ["serde"], workspace = true }
@@ -45,6 +46,7 @@ std = [
 	"pallet-balances/std",
 	"scale-info/std",
 	"sp-application-crypto/std",
+	"sp-consensus-pq-seal/std",
 	"sp-core/std",
 	"sp-io/std",
 	"sp-runtime/std",
@@ -67,3 +69,5 @@ try-runtime = [
 	"pallet-session/try-runtime",
 	"sp-runtime/try-runtime",
 ]
+# The ML-DSA-65 `ml_dsa65` key for the PQ heartbeat signature.
+ml-dsa-65 = ["sp-application-crypto/ml-dsa-65"]

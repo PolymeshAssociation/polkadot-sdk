@@ -52,10 +52,37 @@ pub mod ecdsa;
 #[cfg(feature = "bls-experimental")]
 pub mod ecdsa_bls381;
 pub mod ed25519;
+#[cfg(feature = "fn-dsa-512")]
+pub mod fn_dsa512;
+#[cfg(feature = "ml-dsa-65")]
+pub mod ml_dsa65;
 pub mod sr25519;
 mod traits;
 
 pub use traits::*;
+
+/// Public key for a session key slot that a runtime upgrade adds before the validator `who` sets
+/// its own key. Its `P::LEN` bytes are `blake2_256(("pq-upgrade-placeholder", tag, who, i))` for
+/// `i = 0, 1, ..`, truncated, so no part of the key is fixed and no one holds its secret.
+pub fn placeholder_public<P: ByteArray>(tag: &[u8; 4], who: &[u8]) -> P {
+	P::from_slice(&placeholder_bytes(tag, who, P::LEN)).expect("`placeholder_bytes` has length `P::LEN`; qed")
+}
+
+/// The first `len` bytes of the [`placeholder_public`] sequence for `tag` and `who`.
+pub fn placeholder_bytes(tag: &[u8; 4], who: &[u8], len: usize) -> Vec<u8> {
+	let mut raw = Vec::with_capacity(len + 32);
+	let mut i = 0u32;
+	while raw.len() < len {
+		let block = codec::Encode::using_encoded(
+			&(b"pq-upgrade-placeholder", tag, who, i),
+			sp_core::hashing::blake2_256,
+		);
+		raw.extend_from_slice(&block);
+		i += 1;
+	}
+	raw.truncate(len);
+	raw
+}
 
 /// Declares `Public`, `Pair`, `Signature` and `ProofOfPossession` types which are functionally
 /// equivalent to the corresponding types defined by `$module` but are new application-specific

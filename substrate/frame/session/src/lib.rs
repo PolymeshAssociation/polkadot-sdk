@@ -701,14 +701,18 @@ pub mod pallet {
 		///   proof format.
 		#[pallet::call_index(0)]
 		#[pallet::weight(T::WeightInfo::set_keys())]
-		pub fn set_keys(origin: OriginFor<T>, keys: T::Keys, proof: Vec<u8>) -> DispatchResult {
+		pub fn set_keys(
+			origin: OriginFor<T>,
+			keys: Box<T::Keys>,
+			proof: Vec<u8>,
+		) -> DispatchResult {
 			let who = ensure_signed(origin)?;
 			ensure!(
 				who.using_encoded(|who| keys.ownership_proof_is_valid(who, &proof)),
 				Error::<T>::InvalidProof,
 			);
 
-			Self::do_set_keys(&who, keys)?;
+			Self::do_set_keys(&who, *keys)?;
 			Ok(())
 		}
 

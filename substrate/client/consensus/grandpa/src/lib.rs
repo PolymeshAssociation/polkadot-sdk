@@ -71,14 +71,17 @@ use sc_network::{types::ProtocolName, NetworkBackend, NotificationService};
 use sc_telemetry::{telemetry, TelemetryHandle, CONSENSUS_DEBUG, CONSENSUS_INFO};
 use sc_transaction_pool_api::OffchainTransactionPoolFactory;
 use sc_utils::mpsc::{tracing_unbounded, TracingUnboundedReceiver};
-use sp_api::ProvideRuntimeApi;
+use sp_api::{ProvideRuntimeApi, RuntimeApiInfo};
 use sp_application_crypto::AppCrypto;
 use sp_blockchain::{Error as ClientError, HeaderBackend, HeaderMetadata, Result as ClientResult};
 use sp_consensus::SelectChain;
 use sp_consensus_grandpa::{
-	AuthorityList, AuthoritySignature, SetId, CLIENT_LOG_TARGET as LOG_TARGET,
+	pq, AuthorityList, AuthoritySignature, SetId, CLIENT_LOG_TARGET as LOG_TARGET,
 };
-use sp_core::{crypto::ByteArray, traits::CallContext};
+use sp_core::{
+	crypto::ByteArray,
+	traits::{CallContext, SpawnNamed},
+};
 use sp_keystore::KeystorePtr;
 use sp_runtime::{
 	generic::BlockId,
@@ -126,12 +129,17 @@ mod until_imported;
 mod voting_rule;
 pub mod warp_proof;
 
-pub use authorities::{AuthoritySet, AuthoritySetChanges, SharedAuthoritySet};
+pub use authorities::{AuthoritySet, AuthoritySetChanges, PqSet, SharedAuthoritySet};
 pub use aux_schema::best_justification;
-pub use communication::grandpa_protocol_name::standard_name as protocol_standard_name;
+pub use communication::{
+	grandpa_protocol_name::standard_name as protocol_standard_name,
+	pq::grandpa_pq_protocol_name::standard_name as pq_protocol_standard_name,
+};
 pub use finality_grandpa::voter::report;
 pub use finality_proof::{FinalityProof, FinalityProofError, FinalityProofProvider};
-pub use import::{find_forced_change, find_scheduled_change, GrandpaBlockImport};
+pub use import::{
+	find_forced_change, find_pq_set_change, find_scheduled_change, GrandpaBlockImport,
+};
 pub use justification::GrandpaJustification;
 pub use notification::{GrandpaJustificationSender, GrandpaJustificationStream};
 pub use observer::run_grandpa_observer;
@@ -141,7 +149,7 @@ pub use voting_rule::{
 };
 
 use aux_schema::PersistentData;
-use communication::{Network as NetworkT, NetworkBridge, Syncing as SyncingT};
+use communication::{pq::PqVoters, Network as NetworkT, NetworkBridge, Syncing as SyncingT};
 use environment::{Environment, VoterSetState};
 use until_imported::UntilGlobalMessageBlocksImported;
 
@@ -386,6 +394,7 @@ pub(crate) struct NewAuthoritySet<H, N> {
 	pub(crate) canon_hash: H,
 	pub(crate) set_id: SetId,
 	pub(crate) authorities: AuthorityList,
+	pub(crate) pq: Option<PqSet>,
 }
 
 /// Commands issued to the voter.
@@ -477,6 +486,28 @@ impl<Block: BlockT, C, SC> LinkHalf<Block, C, SC> {
 pub trait GenesisAuthoritySetProvider<Block: BlockT> {
 	/// Get the authority set at the genesis block.
 	fn get(&self) -> Result<AuthorityList, ClientError>;
+
+	/// Get the post-quantum keys and phase of the genesis set, `None` for Phase 0.
+	fn get_pq(&self) -> Result<Option<PqSet>, ClientError> {
+		Ok(None)
+	}
+}
+
+/// The post-quantum set the runtime has enacted at `hash`, `None` when the runtime has no
+/// `GrandpaPqApi` or no keys.
+pub(crate) fn pq_set_at<Block: BlockT, E: CallExecutor<Block>>(
+	executor: &E,
+	hash: Block::Hash,
+) -> Result<Option<PqSet>, ClientError> {
+	let version = CallExecutor::runtime_version(executor, hash, CallContext::Offchain)?;
+	if !version.has_api_with(&<dyn pq::GrandpaPqApi<Block>>::ID, |_| true) {
+		return Ok(None);
+	}
+	let raw = executor.call(hash, "GrandpaPqApi_pq_set", &[], CallContext::Offchain)?;
+	let change = pq::PqSetChange::decode(&mut &raw[..]).map_err(|err| {
+		ClientError::CallResultDecode("failed to decode GRANDPA post-quantum set", err)
+	})?;
+	Ok(PqSet::from_change(change))
 }
 
 impl<Block: BlockT, E, Client> GenesisAuthoritySetProvider<Block> for Arc<Client>
@@ -500,6 +531,10 @@ where
 					)
 				})
 			})
+	}
+
+	fn get_pq(&self) -> Result<Option<PqSet>, ClientError> {
+		pq_set_at(self.executor(), self.expect_block_hash_from_id(&BlockId::Number(Zero::zero()))?)
 	}
 }
 
@@ -584,7 +619,7 @@ where
 					"afg.loading_authorities";
 					"authorities_len" => ?authorities.len()
 				);
-				Ok(authorities)
+				Ok((authorities, genesis_authorities_provider.get_pq()?))
 			}
 		})?;
 
@@ -611,6 +646,7 @@ where
 					canon_hash: fork.block.0,
 					canon_height: fork.block.1,
 					delay_kind,
+					pq: None,
 				},
 			)
 		})
@@ -642,6 +678,7 @@ where
 fn global_communication<BE, Block: BlockT, C, N, S>(
 	set_id: SetId,
 	voters: &Arc<VoterSet<AuthorityId>>,
+	pq_voters: Option<Arc<PqVoters>>,
 	client: Arc<C>,
 	network: &NetworkBridge<Block, N, S>,
 	keystore: Option<&KeystorePtr>,
@@ -668,8 +705,12 @@ where
 	let is_voter = local_authority_id(voters, keystore).is_some();
 
 	// verification stream
-	let (global_in, global_out) =
-		network.global_communication(communication::SetId(set_id), voters.clone(), is_voter);
+	let (global_in, global_out) = network.global_communication(
+		communication::SetId(set_id),
+		voters.clone(),
+		is_voter,
+		pq_voters,
+	);
 
 	// block commit and catch up messages until relevant blocks are imported.
 	let global_in = UntilGlobalMessageBlocksImported::new(
@@ -716,6 +757,43 @@ pub struct GrandpaParams<Block: BlockT, C, N, S, SC, VR> {
 	/// This will be used to create an offchain transaction pool instance for sending an
 	/// equivocation report from the runtime.
 	pub offchain_tx_pool_factory: OffchainTransactionPoolFactory<Block>,
+	/// Post-quantum GRANDPA, `/grandpa-pq/1`. Without it the node sends and checks no
+	/// post-quantum signatures.
+	pub pq: Option<GrandpaPqParams>,
+}
+
+/// Parameters of `/grandpa-pq/1`.
+pub struct GrandpaPqParams {
+	/// Name of the protocol, see [`crate::pq_protocol_standard_name`].
+	pub protocol_name: ProtocolName,
+	/// Handle for its notifications, see [`grandpa_pq_peers_set_config`].
+	pub notification_service: Box<dyn NotificationService>,
+	/// Spawns its task, which is not essential.
+	pub spawn_handle: Box<dyn SpawnNamed>,
+}
+
+/// Returns the configuration of `/grandpa-pq/1` to put in
+/// [`sc_network::config::FullNetworkConfiguration`]. For the protocol name see
+/// [`crate::pq_protocol_standard_name`].
+pub fn grandpa_pq_peers_set_config<B: BlockT, N: NetworkBackend<B, <B as BlockT>::Hash>>(
+	protocol_name: ProtocolName,
+	metrics: sc_network::service::NotificationMetrics,
+	peer_store_handle: Arc<dyn sc_network::peer_store::PeerStoreProvider>,
+) -> (N::NotificationProtocolConfig, Box<dyn NotificationService>) {
+	N::notification_config(
+		protocol_name,
+		Vec::new(),
+		communication::pq::MAX_NOTIFICATION_SIZE,
+		None,
+		sc_network::config::SetConfig {
+			in_peers: 0,
+			out_peers: 0,
+			reserved_nodes: Vec::new(),
+			non_reserved_mode: sc_network::config::NonReservedPeerMode::Deny,
+		},
+		metrics,
+		peer_store_handle,
+	)
 }
 
 /// Returns the configuration value to put in
@@ -770,6 +848,7 @@ where
 		shared_voter_state,
 		telemetry,
 		offchain_tx_pool_factory,
+		pq,
 	} = grandpa_params;
 
 	// NOTE: we have recently removed `run_grandpa_observer` from the public
@@ -788,15 +867,26 @@ where
 		telemetry: _,
 	} = link;
 
-	let network = NetworkBridge::new(
+	let (pq_network, pq_spawn_handle) = match pq {
+		Some(GrandpaPqParams { protocol_name, notification_service, spawn_handle }) => {
+			let completed = aux_schema::load_pq_completed_round(&*client)?;
+			(Some((protocol_name, notification_service, completed)), Some(spawn_handle))
+		},
+		None => (None, None),
+	};
+	let (network, pq_worker) = NetworkBridge::new(
 		network,
 		sync,
 		notification_service,
+		pq_network,
 		config.clone(),
 		persistent_data.set_state.clone(),
 		prometheus_registry.as_ref(),
 		telemetry.clone(),
 	);
+	if let (Some(worker), Some(spawn_handle)) = (pq_worker, pq_spawn_handle) {
+		spawn_handle.spawn("grandpa-pq", Some("grandpa"), Box::pin(worker));
+	}
 
 	let conf = config.clone();
 	let telemetry_task =
@@ -927,11 +1017,16 @@ where
 		};
 
 		let voters = persistent_data.authority_set.current_authorities();
+		let pq_voters = {
+			let set = persistent_data.authority_set.inner();
+			PqVoters::new(set.set_id, &set.current_authorities, set.pq.as_ref())
+		};
 		let env = Arc::new(Environment {
 			client,
 			select_chain,
 			voting_rule,
 			voters: Arc::new(voters),
+			pq_voters,
 			config,
 			network: network.clone(),
 			set_id: persistent_data.authority_set.set_id(),
@@ -1009,6 +1104,7 @@ where
 				let global_comms = global_communication(
 					self.env.set_id,
 					&self.env.voters,
+					self.env.pq_voters.clone(),
 					self.env.client.clone(),
 					&self.env.network,
 					self.env.config.keystore.as_ref(),
@@ -1073,6 +1169,7 @@ where
 					Ok(Some(set_state))
 				})?;
 
+				let pq_voters = PqVoters::new(new.set_id, &new.authorities, new.pq.as_ref());
 				let voters = Arc::new(VoterSet::new(new.authorities.into_iter()).expect(
 					"new authorities come from pending change; pending change comes from \
 					 `AuthoritySet`; `AuthoritySet` validates authorities is non-empty and \
@@ -1081,6 +1178,7 @@ where
 
 				self.env = Arc::new(Environment {
 					voters,
+					pq_voters,
 					set_id: new.set_id,
 					voter_set_state: self.env.voter_set_state.clone(),
 					client: self.env.client.clone(),
@@ -1229,6 +1327,7 @@ where
 		canon_number: info.finalized_number,
 		set_id,
 		authorities: set_ref.to_vec(),
+		pq: authority_set.pq.clone(),
 	});
 	aux_schema::update_authority_set::<Block, _, _>(&authority_set, new_set.as_ref(), |values| {
 		client.insert_aux(values, None)

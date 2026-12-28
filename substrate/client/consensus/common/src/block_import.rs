@@ -389,6 +389,20 @@ pub trait JustificationImport<B: BlockT> {
 		number: NumberFor<B>,
 		justification: Justification,
 	) -> Result<(), Self::Error>;
+
+	/// Import the justifications of a block, one per engine, and finalize the block. Each goes to
+	/// [`Self::import_justification`] in turn, and the first error ends the import.
+	async fn import_justifications(
+		&mut self,
+		hash: B::Hash,
+		number: NumberFor<B>,
+		justifications: Justifications,
+	) -> Result<(), Self::Error> {
+		for justification in justifications {
+			self.import_justification(hash, number, justification).await?;
+		}
+		Ok(())
+	}
 }
 
 /// Control the synchronization process of block justifications.

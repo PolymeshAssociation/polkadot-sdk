@@ -26,7 +26,12 @@ sp-keystore = { default-features = true, workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+criterion = { workspace = true, default-features = true }
 tempfile = { workspace = true }
+
+[[bench]]
+name = "sign"
+harness = false
 
 [features]
 # Post-quantum signature schemes, one feature per scheme (see the same features of `sp-core`).

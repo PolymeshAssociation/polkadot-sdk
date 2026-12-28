@@ -32,7 +32,7 @@ use sp_runtime::traits::{Block as BlockT, NumberFor};
 
 use crate::{
 	authorities::{
-		AuthoritySet, AuthoritySetChanges, DelayKind, PendingChange, SharedAuthoritySet,
+		AuthoritySet, AuthoritySetChanges, DelayKind, PendingChange, PqSet, SharedAuthoritySet,
 	},
 	environment::{
 		CompletedRound, CompletedRounds, CurrentRounds, HasVoted, SharedVoterSetState,
@@ -46,8 +46,10 @@ const SET_STATE_KEY: &[u8] = b"grandpa_completed_round";
 const CONCLUDED_ROUNDS: &[u8] = b"grandpa_concluded_rounds";
 const AUTHORITY_SET_KEY: &[u8] = b"grandpa_voters";
 const BEST_JUSTIFICATION: &[u8] = b"grandpa_best_justification";
+const PQ_COMPLETED_ROUND: &[u8] = b"grandpa_pq_completed_round";
+const PQ_BEST_JUSTIFICATION: &[u8] = b"grandpa_pq_best_justification";
 
-const CURRENT_VERSION: u32 = 3;
+const CURRENT_VERSION: u32 = 4;
 
 /// The voter set state.
 #[derive(Debug, Clone, Encode, Decode)]
@@ -91,6 +93,7 @@ where
 				canon_height: old_change.canon_height,
 				canon_hash: old_change.canon_hash,
 				delay_kind: DelayKind::Finalized,
+				pq: None,
 			};
 
 			if let Err(err) = pending_standard_changes.import::<_, ClientError>(
@@ -111,6 +114,7 @@ where
 			pending_standard_changes,
 			Vec::new(),
 			AuthoritySetChanges::empty(),
+			None,
 		);
 
 		authority_set.expect("current_authorities is non-empty and weights are non-zero; qed.")
@@ -123,14 +127,14 @@ where
 	N: Clone + Debug + Ord,
 {
 	fn into(self) -> AuthoritySet<H, N> {
-		AuthoritySet::new(
-			self.current_authorities,
-			self.set_id,
-			self.pending_standard_changes,
-			self.pending_forced_changes,
-			AuthoritySetChanges::empty(),
-		)
-		.expect("current_authorities is non-empty and weights are non-zero; qed.")
+		V3AuthoritySet {
+			current_authorities: self.current_authorities,
+			set_id: self.set_id,
+			pending_standard_changes: self.pending_standard_changes,
+			pending_forced_changes: self.pending_forced_changes,
+			authority_set_changes: AuthoritySetChanges::empty(),
+		}
+		.into()
 	}
 }
 
@@ -138,8 +142,72 @@ where
 struct V2AuthoritySet<H, N> {
 	current_authorities: AuthorityList,
 	set_id: u64,
-	pending_standard_changes: ForkTree<H, N, PendingChange<H, N>>,
-	pending_forced_changes: Vec<PendingChange<H, N>>,
+	pending_standard_changes: ForkTree<H, N, V3PendingChange<H, N>>,
+	pending_forced_changes: Vec<V3PendingChange<H, N>>,
+}
+
+/// A pending change without post-quantum keys.
+#[derive(Debug, Clone, Encode, PartialEq)]
+struct V3PendingChange<H, N> {
+	next_authorities: AuthorityList,
+	delay: N,
+	canon_height: N,
+	canon_hash: H,
+	delay_kind: DelayKind<N>,
+}
+
+impl<H: Decode, N: Decode> Decode for V3PendingChange<H, N> {
+	fn decode<I: codec::Input>(value: &mut I) -> Result<Self, codec::Error> {
+		let next_authorities = Decode::decode(value)?;
+		let delay = Decode::decode(value)?;
+		let canon_height = Decode::decode(value)?;
+		let canon_hash = Decode::decode(value)?;
+
+		let delay_kind = DelayKind::decode(value).unwrap_or(DelayKind::Finalized);
+
+		Ok(V3PendingChange { next_authorities, delay, canon_height, canon_hash, delay_kind })
+	}
+}
+
+impl<H, N> From<V3PendingChange<H, N>> for PendingChange<H, N> {
+	fn from(change: V3PendingChange<H, N>) -> Self {
+		PendingChange {
+			next_authorities: change.next_authorities,
+			delay: change.delay,
+			canon_height: change.canon_height,
+			canon_hash: change.canon_hash,
+			delay_kind: change.delay_kind,
+			pq: None,
+		}
+	}
+}
+
+/// An authority set without post-quantum keys.
+#[derive(Debug, Clone, Encode, Decode, PartialEq)]
+struct V3AuthoritySet<H, N> {
+	current_authorities: AuthorityList,
+	set_id: u64,
+	pending_standard_changes: ForkTree<H, N, V3PendingChange<H, N>>,
+	pending_forced_changes: Vec<V3PendingChange<H, N>>,
+	authority_set_changes: AuthoritySetChanges<N>,
+}
+
+impl<H, N> Into<AuthoritySet<H, N>> for V3AuthoritySet<H, N>
+where
+	H: Clone + Debug + PartialEq,
+	N: Clone + Debug + Ord,
+{
+	fn into(self) -> AuthoritySet<H, N> {
+		AuthoritySet::new(
+			self.current_authorities,
+			self.set_id,
+			self.pending_standard_changes.map(&mut |_, _, change| change.into()),
+			self.pending_forced_changes.into_iter().map(Into::into).collect(),
+			self.authority_set_changes,
+			None,
+		)
+		.expect("current_authorities is non-empty and weights are non-zero; qed.")
+	}
 }
 
 pub(crate) fn load_decode<B: AuxStore, T: Decode>(
@@ -226,9 +294,11 @@ where
 {
 	CURRENT_VERSION.using_encoded(|s| backend.insert_aux(&[(VERSION_KEY, s)], &[]))?;
 
-	if let Some(set) =
-		load_decode::<_, AuthoritySet<Block::Hash, NumberFor<Block>>>(backend, AUTHORITY_SET_KEY)?
+	if let Some(old_set) =
+		load_decode::<_, V3AuthoritySet<Block::Hash, NumberFor<Block>>>(backend, AUTHORITY_SET_KEY)?
 	{
+		let set: AuthoritySet<Block::Hash, NumberFor<Block>> = old_set.into();
+		backend.insert_aux(&[(AUTHORITY_SET_KEY, set.encode().as_slice())], &[])?;
 		let set_id = set.set_id;
 
 		let completed_rounds = |number, state, base| {
@@ -313,6 +383,48 @@ where
 	Ok(None)
 }
 
+/// Version 3 to 4: the sets and pending changes get no post-quantum keys.
+fn migrate_from_version3<Block: BlockT, B, G>(
+	backend: &B,
+	genesis_round: &G,
+) -> ClientResult<Option<(AuthoritySet<Block::Hash, NumberFor<Block>>, VoterSetState<Block>)>>
+where
+	B: AuxStore,
+	G: Fn() -> RoundState<Block::Hash, NumberFor<Block>>,
+{
+	let Some(old_set) = load_decode::<_, V3AuthoritySet<Block::Hash, NumberFor<Block>>>(
+		backend,
+		AUTHORITY_SET_KEY,
+	)?
+	else {
+		CURRENT_VERSION.using_encoded(|s| backend.insert_aux(&[(VERSION_KEY, s)], &[]))?;
+		return Ok(None);
+	};
+
+	let new_set: AuthoritySet<Block::Hash, NumberFor<Block>> = old_set.into();
+	backend.insert_aux(
+		&[
+			(AUTHORITY_SET_KEY, new_set.encode().as_slice()),
+			(VERSION_KEY, CURRENT_VERSION.encode().as_slice()),
+		],
+		&[],
+	)?;
+
+	let set_state = match load_decode::<_, VoterSetState<Block>>(backend, SET_STATE_KEY)? {
+		Some(state) => state,
+		None => {
+			let state = genesis_round();
+			let base = state.prevote_ghost.expect(
+				"state is for completed round; completed rounds must have a prevote ghost; qed.",
+			);
+
+			VoterSetState::live(new_set.set_id, &new_set, base)
+		},
+	};
+
+	Ok(Some((new_set, set_state)))
+}
+
 /// Load or initialize persistent data from backend.
 pub(crate) fn load_persistent<Block: BlockT, B, G>(
 	backend: &B,
@@ -322,7 +434,7 @@ pub(crate) fn load_persistent<Block: BlockT, B, G>(
 ) -> ClientResult<PersistentData<Block>>
 where
 	B: AuxStore,
-	G: FnOnce() -> ClientResult<AuthorityList>,
+	G: FnOnce() -> ClientResult<(AuthorityList, Option<PqSet>)>,
 {
 	let version: Option<u32> = load_decode(backend, VERSION_KEY)?;
 
@@ -360,6 +472,16 @@ where
 			}
 		},
 		Some(3) => {
+			if let Some((new_set, set_state)) =
+				migrate_from_version3::<Block, _, _>(backend, &make_genesis_round)?
+			{
+				return Ok(PersistentData {
+					authority_set: new_set.into(),
+					set_state: set_state.into(),
+				});
+			}
+		},
+		Some(4) => {
 			if let Some(set) = load_decode::<_, AuthoritySet<Block::Hash, NumberFor<Block>>>(
 				backend,
 				AUTHORITY_SET_KEY,
@@ -397,9 +519,25 @@ where
 		from genesis on what appears to be first startup."
 	);
 
-	let genesis_authorities = genesis_authorities()?;
-	let genesis_set = AuthoritySet::genesis(genesis_authorities)
-		.expect("genesis authorities is non-empty; all weights are non-zero; qed.");
+	let (genesis_authorities, genesis_pq) = genesis_authorities()?;
+	let genesis_set = AuthoritySet::new(
+		genesis_authorities,
+		0,
+		ForkTree::new(),
+		Vec::new(),
+		AuthoritySetChanges::empty(),
+		genesis_pq,
+	)
+	.ok_or_else(|| {
+		ClientError::Backend(
+			"GRANDPA genesis authorities are empty, have a zero weight, or a post-quantum set of \
+			 another size"
+				.into(),
+		)
+	})?;
+	if let Some(pq) = &genesis_set.pq {
+		info!(target: LOG_TARGET, "👴 Genesis set has post-quantum keys in phase {:?}", pq.phase);
+	}
 	let state = make_genesis_round();
 	let base = state
 		.prevote_ghost
@@ -476,6 +614,46 @@ where
 	Block: BlockT,
 {
 	load_decode::<_, GrandpaJustification<Block>>(backend, BEST_JUSTIFICATION)
+}
+
+/// Update the post-quantum justification of the latest finalized block, `(hash, justification)`,
+/// on disk. `None` removes it.
+pub(crate) fn update_best_pq_justification<Block: BlockT, F, R>(
+	justification: Option<(Block::Hash, &sp_consensus_grandpa::pq::PqJustification)>,
+	write_aux: F,
+) -> R
+where
+	F: FnOnce(&[(&'static [u8], &[u8])], &[&'static [u8]]) -> R,
+{
+	match justification {
+		Some(justification) => {
+			let encoded = justification.encode();
+			write_aux(&[(PQ_BEST_JUSTIFICATION, &encoded[..])], &[])
+		},
+		None => write_aux(&[], &[PQ_BEST_JUSTIFICATION]),
+	}
+}
+
+/// Fetch the post-quantum justification of the latest finalized block, with that block's hash.
+pub(crate) fn best_pq_justification<B: AuxStore, Block: BlockT>(
+	backend: &B,
+) -> ClientResult<Option<(Block::Hash, sp_consensus_grandpa::pq::PqJustification)>> {
+	load_decode(backend, PQ_BEST_JUSTIFICATION)
+}
+
+/// Write the post-quantum signatures of the last completed round.
+pub(crate) fn write_pq_completed_round<B: AuxStore>(
+	backend: &B,
+	encoded: &[u8],
+) -> ClientResult<()> {
+	backend.insert_aux(&[(PQ_COMPLETED_ROUND, encoded)], &[])
+}
+
+/// Fetch the post-quantum signatures of the last completed round.
+pub(crate) fn load_pq_completed_round<B: AuxStore, Block: BlockT>(
+	backend: &B,
+) -> ClientResult<Option<crate::communication::pq::PqCompletedRound<Block>>> {
+	load_decode(backend, PQ_COMPLETED_ROUND)
 }
 
 /// Write voter set state.
@@ -561,7 +739,7 @@ mod test {
 		)
 		.unwrap();
 
-		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(3));
+		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(4));
 
 		let PersistentData { authority_set, set_state, .. } =
 			load_persistent::<substrate_test_runtime_client::runtime::Block, _, _>(
@@ -580,6 +758,7 @@ mod test {
 				ForkTree::new(),
 				Vec::new(),
 				AuthoritySetChanges::empty(),
+				None,
 			)
 			.unwrap(),
 		);
@@ -620,14 +799,13 @@ mod test {
 		};
 
 		{
-			let authority_set = AuthoritySet::<H256, u64>::new(
-				authorities.clone(),
+			let authority_set = V3AuthoritySet::<H256, u64> {
+				current_authorities: authorities.clone(),
 				set_id,
-				ForkTree::new(),
-				Vec::new(),
-				AuthoritySetChanges::empty(),
-			)
-			.unwrap();
+				pending_standard_changes: ForkTree::new(),
+				pending_forced_changes: Vec::new(),
+				authority_set_changes: AuthoritySetChanges::empty(),
+			};
 
 			let voter_set_state = V1VoterSetState::Live(round_number, round_state.clone());
 
@@ -654,7 +832,7 @@ mod test {
 		)
 		.unwrap();
 
-		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(3));
+		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(4));
 
 		let PersistentData { authority_set, set_state, .. } =
 			load_persistent::<substrate_test_runtime_client::runtime::Block, _, _>(
@@ -673,6 +851,7 @@ mod test {
 				ForkTree::new(),
 				Vec::new(),
 				AuthoritySetChanges::empty(),
+				None,
 			)
 			.unwrap(),
 		);
@@ -744,7 +923,7 @@ mod test {
 		)
 		.unwrap();
 
-		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(3));
+		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(4));
 
 		let PersistentData { authority_set, .. } = load_persistent::<
 			substrate_test_runtime_client::runtime::Block,
@@ -763,9 +942,104 @@ mod test {
 				ForkTree::new(),
 				Vec::new(),
 				AuthoritySetChanges::empty(),
+				None,
 			)
 			.unwrap(),
 		);
+	}
+
+	#[test]
+	fn load_decode_from_v3_migrates_data_format() {
+		let client = substrate_test_runtime_client::new();
+
+		let authorities = vec![(dummy_id(), 100)];
+		let set_id = 3;
+		let change = |canon_height: u64, delay_kind| V3PendingChange::<H256, u64> {
+			next_authorities: authorities.clone(),
+			delay: 2,
+			canon_height,
+			canon_hash: H256::repeat_byte(canon_height as u8),
+			delay_kind,
+		};
+
+		let mut pending_standard_changes = ForkTree::new();
+		pending_standard_changes
+			.import::<_, ClientError>(
+				H256::repeat_byte(5),
+				5,
+				change(5, DelayKind::Finalized),
+				&|_, _| Ok(false),
+			)
+			.unwrap();
+		let authority_set = V3AuthoritySet::<H256, u64> {
+			current_authorities: authorities.clone(),
+			set_id,
+			pending_standard_changes,
+			pending_forced_changes: vec![change(7, DelayKind::Best { median_last_finalized: 4 })],
+			authority_set_changes: AuthoritySetChanges::from(vec![(2, 1)]),
+		};
+		let voter_set_state: VoterSetState<Block> =
+			VoterSetState::live(set_id, &authority_set.clone().into(), (H256::random(), 32));
+
+		client
+			.insert_aux(
+				&[
+					(AUTHORITY_SET_KEY, authority_set.encode().as_slice()),
+					(SET_STATE_KEY, voter_set_state.encode().as_slice()),
+					(VERSION_KEY, 3u32.encode().as_slice()),
+				],
+				&[],
+			)
+			.unwrap();
+
+		let PersistentData { authority_set: migrated, set_state } =
+			load_persistent::<Block, _, _>(&client, H256::random(), 0, || unreachable!()).unwrap();
+
+		assert_eq!(load_decode::<_, u32>(&client, VERSION_KEY).unwrap(), Some(4));
+		let expected: AuthoritySet<H256, u64> = authority_set.into();
+		assert_eq!(expected.pq, None);
+		assert_eq!(expected.pending_changes().count(), 2);
+		assert!(expected.pending_changes().all(|change| change.pq.is_none()));
+		assert_eq!(*migrated.inner(), expected);
+		assert_eq!(&*set_state.read(), &voter_set_state);
+		assert_eq!(load_authorities::<_, H256, u64>(&client), Some(expected));
+	}
+
+	#[test]
+	fn genesis_set_carries_the_pq_set() {
+		let client = substrate_test_runtime_client::new();
+		let pq = PqSet {
+			authorities: vec![sp_consensus_grandpa::pq::placeholder(&[1])],
+			phase: sp_consensus_grandpa::pq::PqPhase::Shadow,
+		};
+
+		let PersistentData { authority_set, .. } =
+			load_persistent::<Block, _, _>(&client, H256::random(), 0, || {
+				Ok((vec![(dummy_id(), 1)], Some(pq.clone())))
+			})
+			.unwrap();
+		assert_eq!(authority_set.pq_set(), Some(pq.clone()));
+
+		let PersistentData { authority_set, .. } =
+			load_persistent::<Block, _, _>(&client, H256::random(), 0, || unreachable!()).unwrap();
+		assert_eq!(authority_set.pq_set(), Some(pq));
+	}
+
+	#[test]
+	fn genesis_pq_set_of_another_size_is_refused() {
+		let client = substrate_test_runtime_client::new();
+		let pq = PqSet {
+			authorities: vec![
+				sp_consensus_grandpa::pq::placeholder(&[1]),
+				sp_consensus_grandpa::pq::placeholder(&[2]),
+			],
+			phase: sp_consensus_grandpa::pq::PqPhase::Shadow,
+		};
+
+		assert!(load_persistent::<Block, _, _>(&client, H256::random(), 0, || {
+			Ok((vec![(dummy_id(), 1)], Some(pq)))
+		})
+		.is_err());
 	}
 
 	#[test]

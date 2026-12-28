@@ -123,6 +123,7 @@ fn heartbeat(
 	ImOnline::pre_dispatch(&crate::Call::heartbeat {
 		heartbeat: heartbeat.clone(),
 		signature: signature.clone(),
+		pq_signature: None,
 	})
 	.map_err(|e| match e {
 		TransactionValidityError::Invalid(InvalidTransaction::Custom(INVALID_VALIDATORS_LEN)) => {
@@ -130,7 +131,7 @@ fn heartbeat(
 		},
 		e @ _ => <&'static str>::from(e),
 	})?;
-	ImOnline::heartbeat(RuntimeOrigin::none(), heartbeat, signature)
+	ImOnline::heartbeat(RuntimeOrigin::none(), heartbeat, signature, None)
 }
 
 #[test]
@@ -504,5 +505,119 @@ fn test_probability_of_heartbeating_increases_with_session_progress() {
 
 		assert_too_early(0.75, 0.19);
 		assert_heartbeat_ok(0.75, 0.18);
+	});
+}
+
+/// Session 2 with validators 1, 2 and 3, and post-quantum key `10 + v` for validator `v`.
+fn pq_session() -> Vec<u64> {
+	advance_session();
+	Validators::mutate(|l| *l = Some(vec![1, 2, 3]));
+	advance_session();
+	let validators = Session::validators();
+	let pq_keys = validators.iter().map(|v| UintAuthorityId(10 + v)).collect();
+	PqKeys::<Runtime>::put(WeakBoundedVec::force_from(pq_keys, None));
+	validators
+}
+
+#[test]
+fn pq_signature_rule_by_phase_and_source() {
+	new_test_ext().execute_with(|| {
+		let validators = pq_session();
+		let heartbeat =
+			Heartbeat { block_number: 1, session_index: 2, authority_index: 0, validators_len: 3 };
+		let signature = UintAuthorityId(validators[0]).sign(&heartbeat.encode()).unwrap();
+		let pq = |key: u64| Some(Box::new(UintAuthorityId(key).sign(&pq_payload(&heartbeat)).unwrap()));
+		let cases = [("valid", pq(10 + validators[0])), ("invalid", pq(99)), ("missing", None)];
+		let sources =
+			[TransactionSource::Local, TransactionSource::External, TransactionSource::InBlock];
+		for phase in [PqPhase::Off, PqPhase::Shadow, PqPhase::Required] {
+			MockPqPhase::set(phase);
+			for (name, pq_signature) in &cases {
+				for source in sources {
+					let call = crate::Call::heartbeat {
+						heartbeat: heartbeat.clone(),
+						signature: signature.clone(),
+						pq_signature: pq_signature.clone(),
+					};
+					let accepted = ImOnline::validate_unsigned(source, &call).is_ok();
+					let expected = phase != PqPhase::Required || *name == "valid";
+					assert_eq!(accepted, expected, "{phase:?} {name} {source:?}");
+				}
+			}
+		}
+	});
+}
+
+/// Sends one heartbeat under `phase` and checks its PQ signature: absent under `Off`, valid
+/// otherwise.
+fn offchain_worker_pq_signature(phase: PqPhase) {
+	let mut ext = new_test_ext();
+	let (offchain, _state) = TestOffchainExt::new();
+	let (pool, state) = TestTransactionPoolExt::new();
+	ext.register_extension(OffchainDbExt::new(offchain.clone()));
+	ext.register_extension(OffchainWorkerExt::new(offchain));
+	ext.register_extension(TransactionPoolExt::new(pool));
+
+	ext.execute_with(|| {
+		MockPqPhase::set(phase);
+		let validators = pq_session();
+		UintAuthorityId::set_all_keys(vec![validators[0], 10 + validators[0]]);
+		let sent: Vec<_> = ImOnline::send_heartbeats(4).unwrap().collect();
+		assert_eq!(sent, vec![Ok(())]);
+
+		let transaction = state.write().transactions.pop().expect("one heartbeat sent");
+		let ex: Extrinsic = Decode::decode(&mut &*transaction).unwrap();
+		let (heartbeat, pq_signature) = match ex.function {
+			crate::mock::RuntimeCall::ImOnline(crate::Call::heartbeat {
+				heartbeat,
+				pq_signature,
+				..
+			}) => (heartbeat, pq_signature),
+			e => panic!("Unexpected call: {:?}", e),
+		};
+		if phase == PqPhase::Off {
+			assert!(pq_signature.is_none());
+		} else {
+			assert_eq!(ImOnline::check_pq_signature(&heartbeat, &pq_signature), Ok(()));
+		}
+	});
+}
+
+#[test]
+fn offchain_worker_sends_no_pq_signature_when_off() {
+	offchain_worker_pq_signature(PqPhase::Off);
+}
+
+#[test]
+fn offchain_worker_attaches_the_pq_signature_in_shadow() {
+	offchain_worker_pq_signature(PqPhase::Shadow);
+}
+
+#[test]
+fn offchain_worker_attaches_the_pq_signature_when_required() {
+	offchain_worker_pq_signature(PqPhase::Required);
+}
+
+#[test]
+fn pq_key_handler_counts_current_and_queued_placeholders() {
+	new_test_ext().execute_with(|| {
+		let (a, b) = (1u64, 2u64);
+		let current = [(&a, ImOnline::pq_placeholder(&a)), (&b, UintAuthorityId(12))];
+		let queued = [(&a, UintAuthorityId(11)), (&b, UintAuthorityId(12))];
+		<PqKeyHandler<Runtime> as OneSessionHandler<u64>>::on_new_session(
+			true,
+			current.iter().cloned(),
+			queued.iter().cloned(),
+		);
+		assert_eq!(PqPlaceholderKeys::<Runtime>::get(), 1);
+		assert_eq!(PqKeys::<Runtime>::get().to_vec(), vec![ImOnline::pq_placeholder(&a), UintAuthorityId(12)]);
+
+		<PqKeyHandler<Runtime> as OneSessionHandler<u64>>::on_new_session(
+			true,
+			queued.iter().cloned(),
+			queued.iter().cloned(),
+		);
+		assert_eq!(PqPlaceholderKeys::<Runtime>::get(), 0);
+		assert_ne!(ImOnline::pq_placeholder(&a), ImOnline::pq_placeholder(&b));
 	});
 }

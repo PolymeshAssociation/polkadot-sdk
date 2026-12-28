@@ -20,15 +20,18 @@
 use codec::{Decode, DecodeAll, Encode};
 
 use crate::{
-	best_justification, find_scheduled_change, AuthoritySetChanges, AuthoritySetHardFork,
-	BlockNumberOps, GrandpaJustification, SharedAuthoritySet,
+	aux_schema::best_pq_justification,
+	best_justification,
+	communication::pq::{verify_justification, PqVoters},
+	find_pq_set_change, find_scheduled_change, AuthoritySetChanges, AuthoritySetHardFork,
+	BlockNumberOps, GrandpaJustification, PqSet, SharedAuthoritySet,
 };
 use sc_client_api::Backend as ClientBackend;
 use sc_network_sync::strategy::warp::{
 	EncodedProof, VerificationResult, Verifier, WarpSyncProvider,
 };
 use sp_blockchain::{Backend as BlockchainBackend, HeaderBackend};
-use sp_consensus_grandpa::{AuthorityList, SetId, GRANDPA_ENGINE_ID};
+use sp_consensus_grandpa::{pq, AuthorityList, SetId, GRANDPA_ENGINE_ID};
 use sp_runtime::{
 	generic::BlockId,
 	traits::{Block as BlockT, Header as HeaderT, NumberFor, One},
@@ -71,11 +74,15 @@ pub struct WarpSyncFragment<Block: BlockT> {
 	pub justification: GrandpaJustification<Block>,
 }
 
-/// An accumulated proof of multiple authority set changes.
+/// An accumulated proof of multiple authority set changes. When any fragment has a post-quantum
+/// justification, the encoded proof is followed by the encoded `pq_justifications`.
 #[derive(Decode, Encode)]
 pub struct WarpSyncProof<Block: BlockT> {
 	proofs: Vec<WarpSyncFragment<Block>>,
 	is_finished: bool,
+	/// The post-quantum justification of each fragment, in order.
+	#[codec(skip)]
+	pq_justifications: Vec<Option<pq::PqJustification>>,
 }
 
 impl<Block: BlockT> WarpSyncProof<Block> {
@@ -114,6 +121,7 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 		}
 
 		let mut proofs = Vec::new();
+		let mut pq_justifications = Vec::new();
 		let mut proofs_encoded_len = 0;
 		let mut proof_limit_reached = false;
 
@@ -136,15 +144,19 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 				break;
 			}
 
-			let justification = blockchain
-				.justifications(header.hash())?
+			let justifications = blockchain.justifications(header.hash())?;
+			let pq_justification = justifications
+				.as_ref()
+				.and_then(|just| just.get(pq::ENGINE_ID))
+				.and_then(|just| pq::PqJustification::decode_all(&mut &just[..]).ok());
+			let justification = justifications
 				.and_then(|just| just.into_justification(GRANDPA_ENGINE_ID))
 				.ok_or_else(|| Error::MissingData)?;
 
 			let justification = GrandpaJustification::<Block>::decode_all(&mut &justification[..])?;
 
 			let proof = WarpSyncFragment { header: header.clone(), justification };
-			let proof_size = proof.encoded_size();
+			let proof_size = proof.encoded_size() + pq_justification.encoded_size();
 
 			// Check for the limit. We remove some bytes from the maximum size, because we're only
 			// counting the size of the `WarpSyncFragment`s. The extra margin is here to leave
@@ -156,6 +168,7 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 
 			proofs_encoded_len += proof_size;
 			proofs.push(proof);
+			pq_justifications.push(pq_justification);
 		}
 
 		let is_finished = if proof_limit_reached {
@@ -175,18 +188,24 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 			});
 
 			if let Some(latest_justification) = latest_justification {
-				let header = blockchain.header(latest_justification.target().1)?
+				let hash = latest_justification.target().1;
+				let header = blockchain.header(hash)?
 					.expect("header hash corresponds to a justification in db; must exist in db as well; qed.");
+				let pq_justification = best_pq_justification::<_, Block>(backend)?
+					.filter(|(pq_hash, _)| *pq_hash == hash)
+					.map(|(_, pq_justification)| pq_justification);
 
 				let proof = WarpSyncFragment { header, justification: latest_justification };
+				let proof_size = proof.encoded_size() + pq_justification.encoded_size();
 
 				// Check for the limit. We remove some bytes from the maximum size, because we're
 				// only counting the size of the `WarpSyncFragment`s. The extra margin is here
 				// to leave room for rest of the data (the size of the `Vec` and the boolean).
-				if proofs_encoded_len + proof.encoded_size() >= MAX_WARP_SYNC_PROOF_SIZE - 50 {
+				if proofs_encoded_len + proof_size >= MAX_WARP_SYNC_PROOF_SIZE - 50 {
 					false
 				} else {
 					proofs.push(proof);
+					pq_justifications.push(pq_justification);
 					true
 				}
 			} else {
@@ -194,25 +213,52 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 			}
 		};
 
-		let final_outcome = WarpSyncProof { proofs, is_finished };
-		debug_assert!(final_outcome.encoded_size() <= MAX_WARP_SYNC_PROOF_SIZE);
+		let final_outcome = WarpSyncProof { proofs, is_finished, pq_justifications };
+		debug_assert!(final_outcome.encode_with_pq().len() <= MAX_WARP_SYNC_PROOF_SIZE);
 		Ok(final_outcome)
 	}
 
-	/// Verifies the warp sync proof starting at the given set id and with the given authorities.
-	/// Verification stops when either the proof is exhausted or finality for the target header can
-	/// be proven. If the proof is valid the new set id and authorities is returned.
+	/// The encoded proof, followed by the post-quantum justifications if any fragment has one.
+	fn encode_with_pq(&self) -> Vec<u8> {
+		let mut encoded = self.encode();
+		if self.pq_justifications.iter().any(Option::is_some) {
+			self.pq_justifications.encode_to(&mut encoded);
+		}
+		encoded
+	}
+
+	/// Decodes what [`Self::encode_with_pq`] encodes.
+	fn decode_with_pq(mut encoded: &[u8]) -> Result<Self, codec::Error> {
+		let mut proof = Self::decode(&mut encoded)?;
+		proof.pq_justifications = if encoded.is_empty() {
+			vec![None; proof.proofs.len()]
+		} else {
+			Vec::<Option<pq::PqJustification>>::decode_all(&mut encoded)?
+		};
+		if proof.pq_justifications.len() != proof.proofs.len() {
+			return Err("Post-quantum justifications do not match the fragments".into());
+		}
+		Ok(proof)
+	}
+
+	/// Verifies the warp sync proof starting at the given set id, authorities and post-quantum
+	/// set. Verification stops when either the proof is exhausted or finality for the target
+	/// header can be proven. If the proof is valid the new set id, authorities and post-quantum
+	/// set are returned. A fragment of a set in phase `Required` needs its post-quantum
+	/// justification.
 	fn verify(
 		&self,
 		set_id: SetId,
 		authorities: AuthorityList,
+		pq: Option<PqSet>,
 		hard_forks: &HashMap<(Block::Hash, NumberFor<Block>), (SetId, AuthorityList)>,
-	) -> Result<(SetId, AuthorityList), Error>
+	) -> Result<(SetId, AuthorityList, Option<PqSet>), Error>
 	where
 		NumberFor<Block>: BlockNumberOps,
 	{
 		let mut current_set_id = set_id;
 		let mut current_authorities = authorities;
+		let mut current_pq = pq;
 
 		for (fragment_num, proof) in self.proofs.iter().enumerate() {
 			let hash = proof.header.hash();
@@ -221,6 +267,7 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 			if let Some((set_id, list)) = hard_forks.get(&(hash, number)) {
 				current_set_id = *set_id;
 				current_authorities = list.clone();
+				current_pq = None;
 			} else {
 				proof
 					.justification
@@ -233,7 +280,33 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 					));
 				}
 
+				let voters =
+					PqVoters::new(current_set_id, &current_authorities, current_pq.as_ref());
+				if let Some(voters) = voters.filter(|voters| voters.required()) {
+					let valid = self
+						.pq_justifications
+						.get(fragment_num)
+						.and_then(Option::as_ref)
+						.map_or(false, |pq_justification| {
+							verify_justification(&voters, &proof.justification, pq_justification)
+						});
+					if !valid {
+						return Err(Error::InvalidProof(
+							"Missing or invalid post-quantum justification".to_string(),
+						));
+					}
+				}
+
 				if let Some(scheduled_change) = find_scheduled_change::<Block>(&proof.header) {
+					current_pq =
+						find_pq_set_change::<Block>(&proof.header).and_then(PqSet::from_change);
+					if current_pq.as_ref().map_or(false, |pq| {
+						pq.authorities.len() != scheduled_change.next_authorities.len()
+					}) {
+						return Err(Error::InvalidProof(
+							"Post-quantum keys do not match the authorities".to_string(),
+						));
+					}
 					current_authorities = scheduled_change.next_authorities;
 					current_set_id += 1;
 				} else if fragment_num != self.proofs.len() - 1 || !self.is_finished {
@@ -245,7 +318,7 @@ impl<Block: BlockT> WarpSyncProof<Block> {
 				}
 			}
 		}
-		Ok((current_set_id, current_authorities))
+		Ok((current_set_id, current_authorities, current_pq))
 	}
 }
 
@@ -284,6 +357,7 @@ where
 struct VerifierState<Block: BlockT> {
 	set_id: SetId,
 	authorities: AuthorityList,
+	pq: Option<PqSet>,
 	next_proof_context: Block::Hash,
 }
 
@@ -303,7 +377,7 @@ where
 		proof: &EncodedProof,
 	) -> Result<VerificationResult<Block>, Box<dyn std::error::Error + Send + Sync>> {
 		let EncodedProof(proof) = proof;
-		let proof = WarpSyncProof::<Block>::decode_all(&mut proof.as_slice())
+		let proof = WarpSyncProof::<Block>::decode_with_pq(proof.as_slice())
 			.map_err(|e| format!("Proof decoding error: {:?}", e))?;
 		let last_header = proof
 			.proofs
@@ -311,16 +385,17 @@ where
 			.map(|p| p.header.clone())
 			.ok_or_else(|| "Empty proof".to_string())?;
 
-		let (current_set_id, current_authorities) =
-			(self.state.set_id, self.state.authorities.clone());
+		let (current_set_id, current_authorities, current_pq) =
+			(self.state.set_id, self.state.authorities.clone(), self.state.pq.clone());
 
-		let (next_set_id, next_authorities) = proof
-			.verify(current_set_id, current_authorities, &self.hard_forks)
+		let (next_set_id, next_authorities, next_pq) = proof
+			.verify(current_set_id, current_authorities, current_pq, &self.hard_forks)
 			.map_err(Box::new)?;
 
 		self.state = VerifierState {
 			set_id: next_set_id,
 			authorities: next_authorities,
+			pq: next_pq,
 			next_proof_context: last_header.hash(),
 		};
 
@@ -330,9 +405,13 @@ where
 		let justifications = proof
 			.proofs
 			.into_iter()
-			.map(|p| {
-				let justifications =
+			.zip(proof.pq_justifications)
+			.map(|(p, pq_justification)| {
+				let mut justifications =
 					Justifications::new(vec![(GRANDPA_ENGINE_ID, p.justification.encode())]);
+				if let Some(pq_justification) = pq_justification {
+					justifications.append((pq::ENGINE_ID, pq_justification.encode()));
+				}
 				(p.header, justifications)
 			})
 			.collect::<Vec<_>>();
@@ -368,7 +447,7 @@ where
 			&self.authority_set.authority_set_changes(),
 		)
 		.map_err(Box::new)?;
-		Ok(EncodedProof(proof.encode()))
+		Ok(EncodedProof(proof.encode_with_pq()))
 	}
 
 	fn create_verifier(&self) -> Box<dyn Verifier<Block>> {
@@ -378,6 +457,7 @@ where
 			state: VerifierState {
 				set_id: authority_set.set_id,
 				authorities: authority_set.current_authorities.clone(),
+				pq: authority_set.pq.clone(),
 				next_proof_context: genesis_hash,
 			},
 			hard_forks: self.hard_forks.clone(),
@@ -505,8 +585,9 @@ mod tests {
 			WarpSyncProof::generate(&*backend, genesis_hash, &authority_set_changes).unwrap();
 
 		// verifying the proof should yield the last set id and authorities
-		let (new_set_id, new_authorities) =
-			warp_sync_proof.verify(0, genesis_authorities, &Default::default()).unwrap();
+		let (new_set_id, new_authorities, _) = warp_sync_proof
+			.verify(0, genesis_authorities, None, &Default::default())
+			.unwrap();
 
 		let expected_authorities = current_authorities
 			.iter()
@@ -515,5 +596,127 @@ mod tests {
 
 		assert_eq!(new_set_id, current_set_id);
 		assert_eq!(new_authorities, expected_authorities);
+		// Without post-quantum justifications the encoding is the upstream one.
+		assert_eq!(warp_sync_proof.encode_with_pq(), warp_sync_proof.encode());
+	}
+
+	#[test]
+	fn warp_sync_proof_carries_pq_justifications_of_required_sets() {
+		use crate::PqSet;
+		use sp_consensus_grandpa::pq::{self, PqJustification, PqPhase, PqSetChange};
+		use sp_core::Pair;
+
+		let builder = TestClientBuilder::new();
+		let backend = builder.backend();
+		let client = Arc::new(builder.build());
+		let pq_pair =
+			|key: Ed25519Keyring| pq::AuthorityPair::from_string(&key.to_seed(), None).unwrap();
+		let ids = |keys: &[Ed25519Keyring]| {
+			keys.iter().map(|key| (key.public().into(), 1)).collect::<Vec<_>>()
+		};
+
+		// Set 1, Alice and Bob, signalled at #10 and in phase `Required`; set 2, Bob, at #20.
+		let changes = [
+			(10, vec![Ed25519Keyring::Alice], vec![Ed25519Keyring::Alice, Ed25519Keyring::Bob]),
+			(20, vec![Ed25519Keyring::Alice, Ed25519Keyring::Bob], vec![Ed25519Keyring::Bob]),
+		];
+		for n in 1..=20u64 {
+			let mut builder = BlockBuilderBuilder::new(&*client)
+				.on_parent_block(client.chain_info().best_hash)
+				.with_parent_block_number(client.chain_info().best_number)
+				.build()
+				.unwrap();
+			let change = changes.iter().position(|(at, _, _)| *at == n);
+			if let Some(set_id) = change {
+				let next = &changes[set_id].2;
+				let digest = sp_runtime::generic::DigestItem::Consensus(
+					GRANDPA_ENGINE_ID,
+					sp_consensus_grandpa::ConsensusLog::ScheduledChange(
+						sp_consensus_grandpa::ScheduledChange {
+							delay: 0u64,
+							next_authorities: ids(next),
+						},
+					)
+					.encode(),
+				);
+				builder.push_deposit_log_digest_item(digest).unwrap();
+				let pq_change = PqSetChange {
+					set_id: set_id as u64 + 1,
+					authorities: next.iter().map(|key| pq_pair(*key).public()).collect(),
+					phase: PqPhase::Required,
+				};
+				let digest =
+					sp_runtime::generic::DigestItem::Consensus(pq::ENGINE_ID, pq_change.encode());
+				builder.push_deposit_log_digest_item(digest).unwrap();
+			}
+			let block = builder.build().unwrap().block;
+			futures::executor::block_on(client.import(BlockOrigin::Own, block)).unwrap();
+
+			let Some(set_id) = change else { continue };
+			let (target_hash, target_number) = (client.info().best_hash, client.info().best_number);
+			let precommit = finality_grandpa::Precommit { target_hash, target_number };
+			let message = finality_grandpa::Message::Precommit(precommit.clone());
+			let set_id = set_id as u64;
+			let voters = &changes[set_id as usize].1;
+			let precommits = voters
+				.iter()
+				.map(|key| finality_grandpa::SignedPrecommit {
+					precommit: precommit.clone(),
+					signature: key
+						.sign(&sp_consensus_grandpa::localized_payload(42, set_id, &message))
+						.into(),
+					id: key.public().into(),
+				})
+				.collect();
+			let commit = finality_grandpa::Commit { target_hash, target_number, precommits };
+			let justification = GrandpaJustification::from_commit(&client, 42, commit).unwrap();
+			client
+				.finalize_block(target_hash, Some((GRANDPA_ENGINE_ID, justification.encode())))
+				.unwrap();
+			// Set 0 has no post-quantum keys.
+			if set_id == 1 {
+				let signatures = voters
+					.iter()
+					.map(|key| pq_pair(*key).sign(&pq::signing_payload(42, set_id, &message)))
+					.collect();
+				let pq_justification = PqJustification { signatures };
+				sc_client_api::Finalizer::append_justification(
+					&*client,
+					target_hash,
+					(pq::ENGINE_ID, pq_justification.encode()),
+				)
+				.unwrap();
+			}
+		}
+
+		let changes = AuthoritySetChanges::from(vec![(0, 10), (1, 20)]);
+		let genesis_hash = client.hash(0).unwrap().unwrap();
+		let proof = WarpSyncProof::generate(&*backend, genesis_hash, &changes).unwrap();
+		let proof = WarpSyncProof::<substrate_test_runtime_client::runtime::Block>::decode_with_pq(
+			&proof.encode_with_pq(),
+		)
+		.unwrap();
+		assert!(proof.pq_justifications[0].is_none());
+		assert!(proof.pq_justifications[1].is_some());
+
+		let (set_id, authorities, pq) = proof
+			.verify(0, ids(&[Ed25519Keyring::Alice]), None, &Default::default())
+			.unwrap();
+		assert_eq!(set_id, 2);
+		assert_eq!(authorities, ids(&[Ed25519Keyring::Bob]));
+		assert_eq!(
+			pq,
+			Some(PqSet {
+				authorities: vec![pq_pair(Ed25519Keyring::Bob).public()],
+				phase: PqPhase::Required,
+			})
+		);
+
+		// Set 1 is in phase `Required`, so its fragment needs the post-quantum justification.
+		let mut stripped = proof;
+		stripped.pq_justifications = vec![None, None];
+		assert!(stripped
+			.verify(0, ids(&[Ed25519Keyring::Alice]), None, &Default::default())
+			.is_err());
 	}
 }

@@ -1283,8 +1283,12 @@ where
 				},
 			}
 		};
+		// The verifier and `PqSealBlockImport` moved the seals to `post_digests`. The equivocation
+		// proof carries them.
+		let mut sealed_header = block.header.clone();
+		sealed_header.digest_mut().logs.extend(block.post_digests.iter().cloned());
 		if let Err(err) = self
-			.check_and_report_equivocation(slot_now, slot, &block.header, &author, &block.origin)
+			.check_and_report_equivocation(slot_now, slot, &sealed_header, &author, &block.origin)
 			.await
 		{
 			warn!(

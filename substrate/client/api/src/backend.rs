@@ -306,6 +306,14 @@ pub trait Finalizer<Block: BlockT, B: Backend<Block>> {
 		justification: Option<Justification>,
 		notify: bool,
 	) -> sp_blockchain::Result<()>;
+
+	/// Append `justification` to the justifications of finalized block `block`. Fails if `block`
+	/// has one of the same engine.
+	fn append_justification(
+		&self,
+		block: Block::Hash,
+		justification: Justification,
+	) -> sp_blockchain::Result<()>;
 }
 
 /// Provides access to an auxiliary database.

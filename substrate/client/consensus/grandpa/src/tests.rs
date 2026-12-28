@@ -75,12 +75,17 @@ const JUSTIFICATION_IMPORT_PERIOD: u32 = 32;
 struct GrandpaTestNet {
 	peers: Vec<GrandpaPeer>,
 	test_config: TestApi,
+	/// Whether peers register `/grandpa-pq/1`.
+	pq: bool,
 }
 
 impl GrandpaTestNet {
 	fn new(test_config: TestApi, n_authority: usize, n_full: usize) -> Self {
-		let mut net =
-			GrandpaTestNet { peers: Vec::with_capacity(n_authority + n_full), test_config };
+		let mut net = GrandpaTestNet {
+			peers: Vec::with_capacity(n_authority + n_full),
+			test_config,
+			pq: false,
+		};
 
 		for _ in 0..n_authority {
 			net.add_authority_peer();
@@ -95,9 +100,26 @@ impl GrandpaTestNet {
 }
 
 impl GrandpaTestNet {
+	fn new_with_pq(test_config: TestApi, n_authority: usize) -> Self {
+		let mut net =
+			GrandpaTestNet { peers: Vec::with_capacity(n_authority), test_config, pq: true };
+		for _ in 0..n_authority {
+			net.add_authority_peer();
+		}
+		net
+	}
+
+	fn notifications_protocols(&self) -> Vec<sc_network::types::ProtocolName> {
+		let mut protocols = vec![grandpa_protocol_name::NAME.into()];
+		if self.pq {
+			protocols.push(communication::pq::grandpa_pq_protocol_name::NAME.into());
+		}
+		protocols
+	}
+
 	fn add_authority_peer(&mut self) {
 		self.add_full_peer_with_config(FullPeerConfig {
-			notifications_protocols: vec![grandpa_protocol_name::NAME.into()],
+			notifications_protocols: self.notifications_protocols(),
 			is_authority: true,
 			..Default::default()
 		})
@@ -111,7 +133,7 @@ impl TestNetFactory for GrandpaTestNet {
 
 	fn add_full_peer(&mut self) {
 		self.add_full_peer_with_config(FullPeerConfig {
-			notifications_protocols: vec![grandpa_protocol_name::NAME.into()],
+			notifications_protocols: self.notifications_protocols(),
 			is_authority: false,
 			..Default::default()
 		})
@@ -158,11 +180,16 @@ impl TestNetFactory for GrandpaTestNet {
 #[derive(Default, Clone)]
 pub(crate) struct TestApi {
 	genesis_authorities: AuthorityList,
+	genesis_pq: Option<PqSet>,
 }
 
 impl TestApi {
 	pub fn new(genesis_authorities: AuthorityList) -> Self {
-		TestApi { genesis_authorities }
+		TestApi { genesis_authorities, genesis_pq: None }
+	}
+
+	fn with_pq(self, genesis_pq: PqSet) -> Self {
+		TestApi { genesis_pq: Some(genesis_pq), ..self }
 	}
 }
 
@@ -207,6 +234,10 @@ sp_api::mock_impl_runtime_apis! {
 impl GenesisAuthoritySetProvider<Block> for TestApi {
 	fn get(&self) -> sp_blockchain::Result<AuthorityList> {
 		Ok(self.genesis_authorities.clone())
+	}
+
+	fn get_pq(&self) -> sp_blockchain::Result<Option<PqSet>> {
+		Ok(self.genesis_pq.clone())
 	}
 }
 
@@ -343,6 +374,7 @@ fn initialize_grandpa(
 				RejectAllTxPool::default(),
 			),
 			telemetry: None,
+			pq: None,
 		};
 		let voter =
 			run_grandpa_voter(grandpa_params).expect("all in order with client and network");
@@ -354,6 +386,126 @@ fn initialize_grandpa(
 	}
 
 	voters.for_each(|_| async move {})
+}
+
+/// The post-quantum key `create_pq_keystore` gives `authority`.
+fn pq_key(authority: Ed25519Keyring) -> sp_consensus_grandpa::pq::AuthorityId {
+	use sp_core::Pair;
+	sp_consensus_grandpa::pq::AuthorityPair::from_string(&authority.to_seed(), None)
+		.unwrap()
+		.public()
+}
+
+/// A keystore with the GRANDPA key of `authority`, and its post-quantum key if `with_pq_key`.
+fn create_pq_keystore(authority: Ed25519Keyring, with_pq_key: bool) -> KeystorePtr {
+	let keystore = create_keystore(authority);
+	if with_pq_key {
+		keystore
+			.ml_dsa65_generate_new(sp_consensus_grandpa::pq::KEY_TYPE, Some(&authority.to_seed()))
+			.unwrap();
+	}
+	keystore
+}
+
+/// A GRANDPA voter of peer `peer_id` with `/grandpa-pq/1`.
+fn pq_voter(
+	net: &mut GrandpaTestNet,
+	peer_id: usize,
+	keystore: Option<KeystorePtr>,
+	link: TestLinkHalf,
+	registry: Option<prometheus_endpoint::Registry>,
+) -> impl Future<Output = ()> + Send {
+	let pq_protocol: sc_network::types::ProtocolName =
+		communication::pq::grandpa_pq_protocol_name::NAME.into();
+	let grandpa_params = GrandpaParams {
+		config: Config {
+			gossip_duration: TEST_GOSSIP_DURATION,
+			justification_generation_period: 32,
+			keystore,
+			name: Some(format!("peer#{}", peer_id)),
+			local_role: Role::Authority,
+			observer_enabled: true,
+			telemetry: None,
+			protocol_name: grandpa_protocol_name::NAME.into(),
+		},
+		link,
+		network: net.peers[peer_id].network_service().clone(),
+		sync: net.peers[peer_id].sync_service().clone(),
+		notification_service: net.peers[peer_id]
+			.take_notification_service(&grandpa_protocol_name::NAME.into())
+			.unwrap(),
+		voting_rule: (),
+		prometheus_registry: registry,
+		shared_voter_state: SharedVoterState::empty(),
+		offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(RejectAllTxPool::default()),
+		telemetry: None,
+		pq: Some(GrandpaPqParams {
+			notification_service: net.peers[peer_id]
+				.take_notification_service(&pq_protocol)
+				.unwrap(),
+			protocol_name: pq_protocol,
+			spawn_handle: Box::new(sp_core::testing::TaskExecutor::new()),
+		}),
+	};
+	run_grandpa_voter(grandpa_params).expect("all in order with client and network")
+}
+
+/// Spawns GRANDPA voters with `/grandpa-pq/1`. Voter `i` holds its post-quantum key if
+/// `with_pq_key[i]`. Returns a future to spawn on the runtime and each voter's metrics.
+fn initialize_grandpa_with_pq(
+	net: &mut GrandpaTestNet,
+	peers: &[Ed25519Keyring],
+	with_pq_key: &[bool],
+) -> (impl Future<Output = ()>, Vec<prometheus_endpoint::Registry>) {
+	let voters = stream::FuturesUnordered::new();
+	let mut registries = Vec::new();
+
+	for (peer_id, key) in peers.iter().enumerate() {
+		let keystore = create_pq_keystore(*key, with_pq_key[peer_id]);
+		let link = net.peers[peer_id].data.lock().take().expect("link initialized at startup");
+		let registry = prometheus_endpoint::Registry::new();
+		voters.push(pq_voter(net, peer_id, Some(keystore), link, Some(registry.clone())));
+		registries.push(registry);
+	}
+
+	(voters.for_each(|_| async move {}), registries)
+}
+
+/// The sum of the counters `name` with `labels`.
+fn metric_sum(
+	registry: &prometheus_endpoint::Registry,
+	name: &str,
+	labels: &[(&str, &str)],
+) -> u64 {
+	registry
+		.gather()
+		.iter()
+		.filter(|family| family.get_name() == name)
+		.flat_map(|family| family.get_metric())
+		.filter(|metric| {
+			labels.iter().all(|(key, value)| {
+				metric
+					.get_label()
+					.iter()
+					.any(|l| l.get_name() == *key && l.get_value() == *value)
+			})
+		})
+		.map(|metric| metric.get_counter().get_value() as u64)
+		.sum()
+}
+
+/// Drives `net` until `condition` holds, for at most 30 s.
+async fn wait_until(net: &Arc<Mutex<GrandpaTestNet>>, mut condition: impl FnMut() -> bool) {
+	let check = Box::pin(async move {
+		for _ in 0..600 {
+			if condition() {
+				return;
+			}
+			Delay::new(Duration::from_millis(50)).await;
+		}
+		panic!("condition not met within 30 s");
+	});
+	run_until_complete(check, net).await;
 }
 
 // run the voters to completion. provide a closure to be invoked after
@@ -433,6 +585,33 @@ fn add_forced_change(
 		.unwrap();
 }
 
+fn add_pq_set_change(
+	builder: &mut impl BlockBuilderExt,
+	change: sp_consensus_grandpa::pq::PqSetChange,
+) {
+	builder
+		.push_deposit_log_digest_item(DigestItem::Consensus(
+			sp_consensus_grandpa::pq::ENGINE_ID,
+			change.encode(),
+		))
+		.unwrap();
+}
+
+fn pq_set_change(
+	set_id: SetId,
+	byte: u8,
+	n: usize,
+	phase: sp_consensus_grandpa::pq::PqPhase,
+) -> sp_consensus_grandpa::pq::PqSetChange {
+	sp_consensus_grandpa::pq::PqSetChange {
+		set_id,
+		authorities: (0..n)
+			.map(|i| sp_consensus_grandpa::pq::placeholder(&[byte, i as u8]))
+			.collect(),
+		phase,
+	}
+}
+
 #[tokio::test]
 async fn finalize_3_voters_no_observers() {
 	sp_tracing::try_init_simple();
@@ -502,6 +681,7 @@ async fn finalize_3_voters_1_full_observer() {
 			offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(
 				RejectAllTxPool::default(),
 			),
+			pq: None,
 		};
 
 		run_grandpa_voter(grandpa_params).expect("all in order with client and network")
@@ -601,6 +781,7 @@ async fn transition_3_voters_twice_1_full_observer() {
 			offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(
 				RejectAllTxPool::default(),
 			),
+			pq: None,
 		};
 
 		voters
@@ -1082,11 +1263,13 @@ async fn voter_persists_its_votes() {
 			net.peers[1]
 				.take_notification_service(&grandpa_protocol_name::NAME.into())
 				.unwrap(),
+			None,
 			config.clone(),
 			set_state,
 			None,
 			None,
 		)
+		.0
 	};
 
 	// spawn two voters for alice.
@@ -1126,6 +1309,7 @@ async fn voter_persists_its_votes() {
 			offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(
 				RejectAllTxPool::default(),
 			),
+			pq: None,
 		};
 
 		run_grandpa_voter(grandpa_params).expect("all in order with client and network")
@@ -1176,6 +1360,7 @@ async fn voter_persists_its_votes() {
 			offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(
 				RejectAllTxPool::default(),
 			),
+			pq: None,
 		};
 
 		run_grandpa_voter(grandpa_params)
@@ -1206,6 +1391,7 @@ async fn voter_persists_its_votes() {
 			communication::Round(1),
 			communication::SetId(0),
 			Arc::new(VoterSet::new(voters).unwrap()),
+			None,
 			HasVoted::No,
 		);
 
@@ -1397,6 +1583,7 @@ async fn voter_catches_up_to_latest_round_when_behind() {
 			offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(
 				RejectAllTxPool::default(),
 			),
+			pq: None,
 		};
 
 		Box::pin(run_grandpa_voter(grandpa_params).expect("all in order with client and network"))
@@ -1504,10 +1691,11 @@ where
 		protocol_name: grandpa_protocol_name::NAME.into(),
 	};
 
-	let network = NetworkBridge::new(
+	let (network, _) = NetworkBridge::new(
 		network_service.clone(),
 		sync_service,
 		notification_service,
+		None,
 		config.clone(),
 		set_state.clone(),
 		None,
@@ -1522,6 +1710,7 @@ where
 		set_id: authority_set.set_id(),
 		voter_set_state: set_state.clone(),
 		voters: Arc::new(authority_set.current_authorities()),
+		pq_voters: None,
 		network,
 		voting_rule,
 		metrics: None,
@@ -2471,4 +2660,547 @@ async fn observer_finalizes_through_authority_set_change() {
 	}
 	let wait_for = futures::future::join_all(finality_notifications);
 	run_until_complete(wait_for, &net).await;
+}
+
+#[tokio::test]
+async fn pq_set_changes_follow_their_forks() {
+	use sp_consensus_grandpa::pq::PqPhase;
+	sp_tracing::try_init_simple();
+
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let pq_a = pq_set_change(1, 1, peers.len(), PqPhase::Shadow);
+	let pq_b = pq_set_change(1, 2, peers.len(), PqPhase::Required);
+
+	let api = TestApi::new(make_ids(peers));
+	let mut net = GrandpaTestNet::new(api, 3, 0);
+	tokio::spawn(initialize_grandpa(&mut net, peers));
+
+	// 0---5---(6a)---10
+	//      \
+	//       +--(6b)
+	net.peer(0).push_blocks(5, false);
+	net.peer(0).generate_blocks(1, BlockOrigin::File, |mut builder| {
+		add_scheduled_change(
+			&mut builder,
+			ScheduledChange { next_authorities: make_ids(peers), delay: 0 },
+		);
+		add_pq_set_change(&mut builder, pq_a.clone());
+		builder.build().unwrap().block
+	});
+	net.peer(0).push_blocks(4, false);
+	net.peer(0).generate_blocks_at(
+		BlockId::Number(5),
+		1,
+		BlockOrigin::File,
+		|mut builder| {
+			add_scheduled_change(
+				&mut builder,
+				ScheduledChange { next_authorities: make_ids(peers), delay: 0 },
+			);
+			add_pq_set_change(&mut builder, pq_b.clone());
+			builder.build().unwrap().block
+		},
+		false,
+		false,
+		true,
+		ForkChoiceStrategy::LongestChain,
+	);
+	net.run_until_sync().await;
+
+	let pq_a = PqSet::from_change(pq_a).unwrap();
+	let pq_b = PqSet::from_change(pq_b).unwrap();
+	for (i, peer) in net.peers().iter().enumerate() {
+		assert_eq!(peer.client().info().best_number, 10, "Peer #{} failed to sync", i);
+	}
+
+	// peer 0 imported both forks, each change with its own post-quantum set
+	let set: AuthoritySet<Hash, BlockNumber> =
+		crate::aux_schema::load_authorities(&*net.peer(0).client().as_client()).unwrap();
+	let mut pending: Vec<_> = set.pending_changes().map(|c| c.pq.clone().unwrap()).collect();
+	pending.sort_by_key(|pq| pq.phase);
+	assert_eq!(pending, vec![pq_a.clone(), pq_b.clone()]);
+	assert_eq!(set.pq, None);
+
+	let net = Arc::new(Mutex::new(net));
+	run_to_completion(10, net.clone(), peers).await;
+
+	for peer in net.lock().peers().iter() {
+		let set: AuthoritySet<Hash, BlockNumber> =
+			crate::aux_schema::load_authorities(&*peer.client().as_client()).unwrap();
+		assert_eq!(set.set_id, 1);
+		assert_eq!(set.pq, Some(pq_a.clone()));
+		assert_eq!(set.pending_changes().count(), 0);
+	}
+}
+
+#[tokio::test]
+async fn forced_change_carries_its_pq_set_change() {
+	use sp_consensus_grandpa::pq::PqPhase;
+	sp_tracing::try_init_simple();
+
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let pq = pq_set_change(1, 1, peers.len(), PqPhase::Shadow);
+
+	let api = TestApi::new(make_ids(peers));
+	let mut net = GrandpaTestNet::new(api, 3, 0);
+	tokio::spawn(initialize_grandpa(&mut net, peers));
+
+	net.peer(0).generate_blocks(1, BlockOrigin::File, |mut builder| {
+		add_forced_change(
+			&mut builder,
+			0,
+			ScheduledChange { next_authorities: make_ids(peers), delay: 5 },
+		);
+		add_pq_set_change(&mut builder, pq.clone());
+		builder.build().unwrap().block
+	});
+	net.peer(0).push_blocks(9, false);
+	net.run_until_sync().await;
+
+	for peer in net.peers().iter() {
+		let set: AuthoritySet<Hash, BlockNumber> =
+			crate::aux_schema::load_authorities(&*peer.client().as_client()).unwrap();
+		assert_eq!(set.set_id, 1);
+		assert_eq!(set.pq, PqSet::from_change(pq.clone()));
+	}
+}
+
+#[test]
+fn runtime_without_grandpa_pq_api_has_no_pq_set() {
+	let client = substrate_test_runtime_client::new();
+	let genesis_hash = client.info().genesis_hash;
+	assert_eq!(crate::pq_set_at(client.executor(), genesis_hash).unwrap(), None);
+}
+
+const PQ_VOTES: &str = "substrate_finality_grandpa_pq_votes_total";
+const PQ_PAIRS: &str = "substrate_finality_grandpa_pq_pairs_total";
+const PQ_FAILURES: &str = "substrate_finality_grandpa_pq_failures_total";
+
+fn shadow_set(peers: &[Ed25519Keyring]) -> PqSet {
+	PqSet {
+		authorities: peers.iter().map(|key| pq_key(*key)).collect(),
+		phase: sp_consensus_grandpa::pq::PqPhase::Shadow,
+	}
+}
+
+#[tokio::test]
+async fn shadow_set_signs_checks_and_pairs_votes() {
+	sp_tracing::try_init_simple();
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let api = TestApi::new(make_ids(peers)).with_pq(shadow_set(peers));
+	let mut net = GrandpaTestNet::new_with_pq(api, 3);
+	let (voters, registries) = initialize_grandpa_with_pq(&mut net, peers, &[true; 3]);
+	tokio::spawn(voters);
+	net.peer(0).push_blocks(20, false);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+	run_to_completion(20, net.clone(), peers).await;
+
+	// Each node pairs the prevote and precommit of both other voters of some round.
+	wait_until(&net, || {
+		registries.iter().all(|r| metric_sum(r, PQ_PAIRS, &[("result", "paired")]) >= 4)
+	})
+	.await;
+	for registry in &registries {
+		assert!(metric_sum(registry, PQ_VOTES, &[("result", "valid")]) >= 4);
+		assert_eq!(metric_sum(registry, PQ_VOTES, &[("result", "invalid")]), 0);
+		assert_eq!(metric_sum(registry, PQ_PAIRS, &[("result", "mismatch")]), 0);
+	}
+}
+
+#[tokio::test]
+async fn shadow_set_counts_a_voter_without_its_pq_key() {
+	sp_tracing::try_init_simple();
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let api = TestApi::new(make_ids(peers)).with_pq(shadow_set(peers));
+	let mut net = GrandpaTestNet::new_with_pq(api, 3);
+	let (voters, registries) = initialize_grandpa_with_pq(&mut net, peers, &[true, true, false]);
+	tokio::spawn(voters);
+	net.peer(0).push_blocks(20, false);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+	// The classical votes decide, so finality does not wait for Charlie's post-quantum votes.
+	run_to_completion(20, net.clone(), peers).await;
+
+	let charlie_missing = |r: &prometheus_endpoint::Registry| {
+		metric_sum(r, PQ_FAILURES, &[("voter", "2"), ("reason", "missing")])
+	};
+	wait_until(&net, || {
+		registries[..2].iter().all(|r| charlie_missing(r) > 0) &&
+			metric_sum(&registries[2], PQ_PAIRS, &[("result", "paired")]) > 0
+	})
+	.await;
+	for registry in &registries[..2] {
+		assert_eq!(metric_sum(registry, PQ_FAILURES, &[("voter", "2"), ("reason", "invalid")]), 0);
+	}
+	assert_eq!(charlie_missing(&registries[2]), 0);
+}
+
+#[tokio::test]
+async fn off_set_sends_no_pq_votes() {
+	sp_tracing::try_init_simple();
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let mut net = GrandpaTestNet::new_with_pq(TestApi::new(make_ids(peers)), 3);
+	let (voters, registries) = initialize_grandpa_with_pq(&mut net, peers, &[true; 3]);
+	tokio::spawn(voters);
+	net.peer(0).push_blocks(20, false);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+	run_to_completion(20, net.clone(), peers).await;
+	for registry in &registries {
+		assert_eq!(metric_sum(registry, PQ_VOTES, &[]), 0);
+		assert_eq!(metric_sum(registry, PQ_PAIRS, &[]), 0);
+	}
+}
+
+fn required_set(peers: &[Ed25519Keyring]) -> PqSet {
+	PqSet { phase: sp_consensus_grandpa::pq::PqPhase::Required, ..shadow_set(peers) }
+}
+
+#[tokio::test]
+async fn required_set_finalizes_with_paired_votes() {
+	use codec::DecodeAll;
+	use sp_consensus_grandpa::pq::{PqJustification, ENGINE_ID as PQ_ENGINE_ID};
+
+	sp_tracing::try_init_simple();
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let api = TestApi::new(make_ids(peers)).with_pq(required_set(peers));
+	let mut net = GrandpaTestNet::new_with_pq(api, 3);
+	let (voters, registries) = initialize_grandpa_with_pq(&mut net, peers, &[true; 3]);
+	tokio::spawn(voters);
+	net.peer(0).push_blocks(20, false);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+	run_to_completion(20, net.clone(), peers).await;
+
+	let pq_voters = PqVoters::new(0, &make_ids(peers), Some(&required_set(peers))).unwrap();
+	for (peer_id, registry) in registries.iter().enumerate() {
+		let client = net.lock().peers[peer_id].client().as_client();
+		let justification = best_justification::<_, Block>(&*client).unwrap().unwrap();
+		let (hash, pq_justification) =
+			aux_schema::best_pq_justification::<_, Block>(&*client).unwrap().unwrap();
+		assert_eq!(hash, justification.target().1);
+		assert!(communication::pq::verify_justification(
+			&pq_voters,
+			&justification,
+			&pq_justification
+		));
+
+		// Every stored `FRNK` justification has a valid `FRNQ` beside it.
+		let mut stored = 0;
+		for number in 1..=20 {
+			let hash = client.hash(number).unwrap().unwrap();
+			let justifications = sc_client_api::BlockBackend::justifications(&*client, hash);
+			let Some(justifications) = justifications.unwrap() else { continue };
+			let Some(classical) = justifications.get(GRANDPA_ENGINE_ID) else { continue };
+			let classical = GrandpaJustification::<Block>::decode_all(&mut &classical[..]).unwrap();
+			let pq = justifications.get(PQ_ENGINE_ID).expect("FRNQ beside FRNK");
+			let pq = PqJustification::decode_all(&mut &pq[..]).unwrap();
+			assert!(communication::pq::verify_justification(&pq_voters, &classical, &pq));
+			stored += 1;
+		}
+		assert!(stored > 0);
+		assert_eq!(metric_sum(registry, PQ_VOTES, &[("result", "invalid")]), 0);
+	}
+}
+
+#[tokio::test]
+async fn required_set_finalizes_without_one_pq_key() {
+	sp_tracing::try_init_simple();
+	let peers = &[
+		Ed25519Keyring::Alice,
+		Ed25519Keyring::Bob,
+		Ed25519Keyring::Charlie,
+		Ed25519Keyring::Dave,
+	];
+	let api = TestApi::new(make_ids(peers)).with_pq(required_set(peers));
+	let mut net = GrandpaTestNet::new_with_pq(api, 4);
+	let (voters, registries) =
+		initialize_grandpa_with_pq(&mut net, peers, &[true, true, true, false]);
+	tokio::spawn(voters);
+	net.peer(0).push_blocks(20, false);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+	// Three of four votes count, the threshold.
+	run_to_completion(20, net.clone(), peers).await;
+
+	let dave_missing = |r: &prometheus_endpoint::Registry| {
+		metric_sum(r, PQ_FAILURES, &[("voter", "3"), ("reason", "missing")])
+	};
+	wait_until(&net, || registries[..3].iter().all(|r| dave_missing(r) > 0)).await;
+}
+
+#[tokio::test]
+async fn required_set_stalls_without_a_supermajority_of_pq_keys() {
+	sp_tracing::try_init_simple();
+	let peers = &[
+		Ed25519Keyring::Alice,
+		Ed25519Keyring::Bob,
+		Ed25519Keyring::Charlie,
+		Ed25519Keyring::Dave,
+	];
+	let api = TestApi::new(make_ids(peers)).with_pq(required_set(peers));
+	let mut net = GrandpaTestNet::new_with_pq(api, 4);
+	let (voters, registries) =
+		initialize_grandpa_with_pq(&mut net, peers, &[true, true, false, false]);
+	tokio::spawn(voters);
+	net.peer(0).push_blocks(20, false);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+
+	// Two of four prevotes count, one short of the threshold, so round 1 never gets to its
+	// precommits. The classical prevotes flow and those of Alice and Bob pair.
+	wait_until(&net, || {
+		registries[..2]
+			.iter()
+			.all(|r| metric_sum(r, PQ_PAIRS, &[("result", "paired")]) >= 1)
+	})
+	.await;
+	run_until_complete(Box::pin(Delay::new(Duration::from_secs(3))), &net).await;
+	for peer_id in 0..4 {
+		assert_eq!(net.lock().peer(peer_id).client().info().finalized_number, 0);
+	}
+}
+
+#[tokio::test]
+async fn voter_catches_up_under_phase_required() {
+	sp_tracing::try_init_simple();
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob];
+	let api = TestApi::new(make_ids(peers)).with_pq(required_set(peers));
+	let net = Arc::new(Mutex::new(GrandpaTestNet::new_with_pq(api, 2)));
+	let mut finality_notifications = Vec::new();
+	let registry = prometheus_endpoint::Registry::new();
+	let mut alice_state = None;
+
+	for (peer_id, key) in peers.iter().enumerate() {
+		let mut net = net.lock();
+		let link = net.peers[peer_id].data.lock().take().expect("link initialized at startup");
+		alice_state.get_or_insert_with(|| link.persistent_data.set_state.clone());
+		finality_notifications.push(
+			net.peers[peer_id]
+				.client()
+				.finality_notification_stream()
+				.take_while(|n| future::ready(n.header.number() < &50))
+				.for_each(|_| future::ready(())),
+		);
+		let voter = pq_voter(&mut net, peer_id, Some(create_pq_keystore(*key, true)), link, None);
+		tokio::spawn(voter);
+	}
+
+	net.lock().peer(0).push_blocks(50, false);
+	net.lock().run_until_sync().await;
+
+	// A node that joins once the voters are past round 10 gets to round 8 only through a
+	// catch-up, which under phase `Required` comes from `/grandpa-pq/1`.
+	let alice_state = alice_state.unwrap();
+	let voters_past_round_10 = futures::future::poll_fn(move |_| {
+		if alice_state.read().last_completed_round().number >= 10 {
+			Poll::Ready(())
+		} else {
+			Poll::Pending
+		}
+	});
+	let test = {
+		let net = net.clone();
+		let registry = registry.clone();
+		future::join_all(finality_notifications)
+			.then(|_| voters_past_round_10)
+			.then(move |_| {
+				let (set_state, voter) = {
+					let mut net = net.lock();
+					net.add_authority_peer();
+					let link =
+						net.peers[2].data.lock().take().expect("link initialized at startup");
+					let set_state = link.persistent_data.set_state.clone();
+					(set_state, pq_voter(&mut net, 2, None, link, Some(registry)))
+				};
+				tokio::spawn(voter);
+
+				let start = std::time::Instant::now();
+				futures::future::poll_fn(move |_| {
+					if set_state.read().last_completed_round().number >= 8 {
+						Poll::Ready(())
+					} else if start.elapsed() > Duration::from_secs(60) {
+						panic!("Timed out while waiting for catch up to happen")
+					} else {
+						Poll::Pending
+					}
+				})
+			})
+	};
+
+	let drive_to_completion = futures::future::poll_fn(|cx| {
+		net.lock().poll(cx);
+		Poll::<()>::Pending
+	});
+	future::select(Box::pin(test), drive_to_completion).await;
+	let catch_ups = metric_sum(
+		&registry,
+		"substrate_finality_grandpa_pq_global_total",
+		&[("kind", "catch_up"), ("result", "valid")],
+	);
+	assert!(catch_ups >= 1);
+}
+
+#[tokio::test]
+async fn required_set_imports_justifications_only_with_their_pq_part() {
+	use sp_consensus_grandpa::pq::{self, PqJustification};
+
+	let peers = &[Ed25519Keyring::Alice];
+	let api = TestApi::new(make_ids(peers)).with_pq(required_set(peers));
+	let mut net = GrandpaTestNet::new(api.clone(), 1, 0);
+	let client = net.peer(0).client().clone();
+	let (block_import, justification_import, _) = net.make_block_import(client.clone());
+	let mut justification_import = justification_import.unwrap();
+	let full_client = client.as_client();
+
+	let generate_block = |parent| {
+		BlockBuilderBuilder::new(&*full_client)
+			.on_parent_block(parent)
+			.fetch_parent_block_number(&*full_client)
+			.unwrap()
+			.build()
+			.unwrap()
+			.build()
+			.unwrap()
+			.block
+	};
+	// The justification of Alice's precommit for the block, and its post-quantum part signed by
+	// `pq_signer`.
+	let make_justifications = |hash, number, pq_signer: Option<Ed25519Keyring>| {
+		let (round, set_id) = (1, 0);
+		let precommit = finality_grandpa::Precommit { target_hash: hash, target_number: number };
+		let message = finality_grandpa::Message::Precommit(precommit.clone());
+		let payload = sp_consensus_grandpa::localized_payload(round, set_id, &message);
+		let signed = finality_grandpa::SignedPrecommit {
+			precommit,
+			signature: peers[0].sign(&payload[..]).into(),
+			id: peers[0].public().into(),
+		};
+		let commit = finality_grandpa::Commit {
+			target_hash: hash,
+			target_number: number,
+			precommits: vec![signed],
+		};
+		let justification = GrandpaJustification::from_commit(&full_client, round, commit).unwrap();
+		let mut justifications = Justifications::from((GRANDPA_ENGINE_ID, justification.encode()));
+		if let Some(signer) = pq_signer {
+			use sp_core::Pair;
+			let pair = pq::AuthorityPair::from_string(&signer.to_seed(), None).unwrap();
+			let signature = pair.sign(&pq::signing_payload(round, set_id, &message));
+			let pq_justification = PqJustification { signatures: vec![signature] };
+			justifications.append((pq::ENGINE_ID, pq_justification.encode()));
+		}
+		justifications
+	};
+	let import_block = |parent, pq_signer| {
+		let block = generate_block(parent);
+		let hash = block.hash();
+		let mut import = BlockImportParams::new(BlockOrigin::File, block.header.clone());
+		import.justifications = Some(make_justifications(hash, *block.header.number(), pq_signer));
+		import.body = Some(block.extrinsics);
+		import.fork_choice = Some(ForkChoiceStrategy::LongestChain);
+		futures::executor::block_on(block_import.import_block(import)).unwrap();
+		hash
+	};
+
+	// Without the post-quantum part, or with an invalid one, the block is not finalized.
+	let block1 = import_block(full_client.chain_info().genesis_hash, None);
+	let block2 = import_block(block1, Some(Ed25519Keyring::Bob));
+	assert_eq!(full_client.chain_info().finalized_number, 0);
+	assert!(client.justifications(block1).unwrap().is_none());
+
+	// A justification asked of sync goes through the same check.
+	assert_matches!(
+		justification_import
+			.import_justifications(block2, 2, make_justifications(block2, 2, None))
+			.await,
+		Err(ConsensusError::OutdatedJustification)
+	);
+	assert_matches!(
+		justification_import
+			.import_justifications(
+				block2,
+				2,
+				make_justifications(block2, 2, Some(Ed25519Keyring::Bob))
+			)
+			.await,
+		Err(ConsensusError::ClientImport(_))
+	);
+	assert_eq!(full_client.chain_info().finalized_number, 0);
+
+	// With a valid one both are stored.
+	let block3 = import_block(block2, Some(Ed25519Keyring::Alice));
+	assert_eq!(full_client.chain_info().finalized_number, 3);
+	let justifications = client.justifications(block3).unwrap().unwrap();
+	assert!(justifications.get(GRANDPA_ENGINE_ID).is_some());
+	assert!(justifications.get(pq::ENGINE_ID).is_some());
+}
+
+#[tokio::test]
+async fn phase_of_the_finalized_fork_decides_how_votes_count() {
+	use sp_consensus_grandpa::pq::{PqPhase, PqSetChange};
+	sp_tracing::try_init_simple();
+
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob, Ed25519Keyring::Charlie];
+	let shadow = PqSetChange {
+		set_id: 1,
+		authorities: peers.iter().map(|key| pq_key(*key)).collect(),
+		phase: PqPhase::Shadow,
+	};
+	let required = PqSetChange { phase: PqPhase::Required, ..shadow.clone() };
+	let mut net = GrandpaTestNet::new_with_pq(TestApi::new(make_ids(peers)), 3);
+	// Charlie has no post-quantum key, so set 1 finalizes only in phase `Shadow`.
+	let (voters, registries) = initialize_grandpa_with_pq(&mut net, peers, &[true, true, false]);
+	tokio::spawn(voters);
+
+	// 0---5---(6a, Shadow)---10
+	//      \
+	//       +--(6b, Required)
+	net.peer(0).push_blocks(5, false);
+	net.peer(0).generate_blocks(1, BlockOrigin::File, |mut builder| {
+		add_scheduled_change(
+			&mut builder,
+			ScheduledChange { next_authorities: make_ids(peers), delay: 0 },
+		);
+		add_pq_set_change(&mut builder, shadow.clone());
+		builder.build().unwrap().block
+	});
+	net.peer(0).push_blocks(4, false);
+	net.peer(0).generate_blocks_at(
+		BlockId::Number(5),
+		1,
+		BlockOrigin::File,
+		|mut builder| {
+			add_scheduled_change(
+				&mut builder,
+				ScheduledChange { next_authorities: make_ids(peers), delay: 0 },
+			);
+			add_pq_set_change(&mut builder, required.clone());
+			builder.build().unwrap().block
+		},
+		false,
+		false,
+		true,
+		ForkChoiceStrategy::LongestChain,
+	);
+	net.run_until_sync().await;
+	let net = Arc::new(Mutex::new(net));
+	run_to_completion(10, net.clone(), peers).await;
+
+	// Set 1 is the one of 6a: finality goes on, and the others count Charlie's votes missing.
+	net.lock().peer(0).push_blocks(10, false);
+	net.lock().run_until_sync().await;
+	run_to_completion(20, net.clone(), peers).await;
+	let shadow = PqSet::from_change(shadow).unwrap();
+	for peer in net.lock().peers().iter() {
+		let set: AuthoritySet<Hash, BlockNumber> =
+			crate::aux_schema::load_authorities(&*peer.client().as_client()).unwrap();
+		assert_eq!(set.set_id, 1);
+		assert_eq!(set.pq, Some(shadow.clone()));
+	}
+	let charlie_missing = |r: &prometheus_endpoint::Registry| {
+		metric_sum(r, PQ_FAILURES, &[("voter", "2"), ("reason", "missing")])
+	};
+	wait_until(&net, || registries[..2].iter().all(|r| charlie_missing(r) > 0)).await;
 }

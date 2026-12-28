@@ -35,7 +35,10 @@ use sp_authority_discovery::AuthorityId as AuthorityDiscoveryId;
 use sp_consensus_babe::AuthorityId as BabeId;
 use sp_consensus_beefy::ecdsa_crypto::AuthorityId as BeefyId;
 use sp_consensus_grandpa::AuthorityId as GrandpaId;
-use sp_core::crypto::UncheckedInto;
+use pallet_im_online::ml_dsa65::AuthorityId as ImOnlinePqId;
+use sp_consensus_grandpa::pq::AuthorityId as GrandpaPqId;
+use sp_consensus_pq_seal::AuthorityId as PqSealId;
+use sp_core::crypto::{get_public_from_string_or_panic, UncheckedInto};
 use sp_mixnet::types::AuthorityId as MixnetId;
 
 pub use kitchensink_runtime::RuntimeGenesisConfig;
@@ -56,6 +59,9 @@ pub struct Extensions {
 	pub bad_blocks: sc_client_api::BadBlocks<Block>,
 	/// The light sync state extension used by the sync-state rpc.
 	pub light_sync_state: sc_sync_state_rpc::LightSyncStateExtension,
+	/// Blocks accepted without a valid PQ seal.
+	#[serde(default)]
+	pub pq_seal_exemptions: sc_consensus_pq_seal::Exemptions,
 }
 
 /// Specialized `ChainSpec`.
@@ -75,6 +81,9 @@ fn configure_accounts_for_staging_testnet() -> (
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
+		ImOnlinePqId,
+		GrandpaPqId,
 	)>,
 	AccountId,
 	Vec<AccountId>,
@@ -101,6 +110,9 @@ fn configure_accounts_for_staging_testnet() -> (
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
+		ImOnlinePqId,
+		GrandpaPqId,
 	)> = vec![
 		(
 			// 5Fbsd6WXDGiLTxunqeK5BATNiocfCqu9bS1yArVjCgeBLkVy
@@ -125,6 +137,9 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5DMLFcDdLLQbw696YfHaWBpQR99HwR456ycSCfr6L7KXGYK8
 			array_bytes::hex2array_unchecked("035560fafa241739869360aa4b32bc98953172ceb41a19c6cc1a27962fb3d1ecec")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//1"),
+			get_public_from_string_or_panic::<ImOnlinePqId>("Staging//1-impq"),
+			get_public_from_string_or_panic::<GrandpaPqId>("Staging//1-grpq"),
 		),
 		(
 			// 5ERawXCzCWkjVq3xz1W5KGNtVx2VdefvZ62Bw1FEuZW4Vny2
@@ -149,6 +164,9 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5FYk11kNtB4178wLKJ2RNoUzzcjgRUciFe3SJDVZXhqX4dzG
 			array_bytes::hex2array_unchecked("02da1ab255ed888ee3e19b73d335fc13160b3eb10456c2d17c6a8ea7de403d2445")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//2"),
+			get_public_from_string_or_panic::<ImOnlinePqId>("Staging//2-impq"),
+			get_public_from_string_or_panic::<GrandpaPqId>("Staging//2-grpq"),
 		),
 		(
 			// 5DyVtKWPidondEu8iHZgi6Ffv9yrJJ1NDNLom3X9cTDi98qp
@@ -173,6 +191,9 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5GQx4FToRBPqfani6o7owFJE1UstiviqbPP7HPWyvtXWWukn
 			array_bytes::hex2array_unchecked("036a818b3f59579c5fbbe4fede64f49dbf090ba883eb2a175d5ca90e5adb5f0b3e")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//3"),
+			get_public_from_string_or_panic::<ImOnlinePqId>("Staging//3-impq"),
+			get_public_from_string_or_panic::<GrandpaPqId>("Staging//3-grpq"),
 		),
 		(
 			// 5HYZnKWe5FVZQ33ZRJK1rG3WaLMztxWrrNDb1JRwaHHVWyP9
@@ -197,6 +218,9 @@ fn configure_accounts_for_staging_testnet() -> (
 			// 5FCu2pY928VVHPgnNVJssvxFJZECyNe1CyH3WTG79Wisx58B
 			array_bytes::hex2array_unchecked("020ce02b963548f9f8ade8765f7a4a06638c17819c78422a1cc35b647873583eef")
 				.unchecked_into(),
+			get_public_from_string_or_panic::<PqSealId>("Staging//4"),
+			get_public_from_string_or_panic::<ImOnlinePqId>("Staging//4-impq"),
+			get_public_from_string_or_panic::<GrandpaPqId>("Staging//4-grpq"),
 		),
 	];
 
@@ -245,6 +269,9 @@ fn configure_accounts(
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
+		ImOnlinePqId,
+		GrandpaPqId,
 	)>,
 	initial_nominators: Vec<AccountId>,
 	endowed_accounts: Vec<AccountId>,
@@ -259,6 +286,9 @@ fn configure_accounts(
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
+		ImOnlinePqId,
+		GrandpaPqId,
 	)>,
 	Vec<AccountId>,
 	Vec<Staker>,
@@ -308,6 +338,9 @@ pub fn testnet_genesis_patch(
 		AuthorityDiscoveryId,
 		MixnetId,
 		BeefyId,
+		PqSealId,
+		ImOnlinePqId,
+		GrandpaPqId,
 	)>,
 	initial_nominators: Vec<AccountId>,
 	root_key: AccountId,
@@ -340,6 +373,9 @@ pub fn testnet_genesis_patch(
 						x.5.clone(),
 						x.6.clone(),
 						x.7.clone(),
+						x.8.clone(),
+						x.9.clone(),
+						x.10.clone(),
 					)
 				)
 			})
@@ -377,6 +413,9 @@ fn session_keys_json(
 	authority_discovery: AuthorityDiscoveryId,
 	mixnet: MixnetId,
 	beefy: BeefyId,
+	pq_seal: PqSealId,
+	im_online_pq: ImOnlinePqId,
+	grandpa_pq: GrandpaPqId,
 ) -> serde_json::Value {
 	serde_json::json!({
 		"authority_discovery": authority_discovery,
@@ -384,7 +423,10 @@ fn session_keys_json(
 		"beefy": beefy,
 		"grandpa": grandpa,
 		"im_online": im_online,
-		"mixnet": mixnet
+		"mixnet": mixnet,
+		"pq_seal": pq_seal,
+		"im_online_pq": im_online_pq,
+		"grandpa_pq": grandpa_pq
 	})
 }
 
@@ -473,6 +515,7 @@ pub(crate) mod tests {
 					None,
 					false,
 					Default::default(),
+					false,
 					|_, _| (),
 				)?;
 			Ok(sc_service_test::TestNetComponents::new(

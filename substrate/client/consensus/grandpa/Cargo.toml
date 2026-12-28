@@ -49,9 +49,10 @@ sp-application-crypto = { default-features = true, workspace = true }
 sp-arithmetic = { default-features = true, workspace = true }
 sp-blockchain = { default-features = true, workspace = true }
 sp-consensus = { default-features = true, workspace = true }
-sp-consensus-grandpa = { default-features = true, workspace = true }
+sp-consensus-grandpa = { features = ["pq"], default-features = true, workspace = true }
 sp-core = { default-features = true, workspace = true }
 sp-crypto-hashing = { default-features = true, workspace = true }
+sp-externalities = { default-features = true, workspace = true }
 sp-keystore = { default-features = true, workspace = true }
 sp-runtime = { default-features = true, workspace = true }
 thiserror = { workspace = true }
@@ -64,3 +65,7 @@ sp-keyring = { default-features = true, workspace = true }
 sp-tracing = { default-features = true, workspace = true }
 substrate-test-runtime-client = { workspace = true }
 tokio = { workspace = true, default-features = true }
+
+[features]
+# PoC attacker node: post-quantum vote signatures with one flipped byte.
+pq-attack = []

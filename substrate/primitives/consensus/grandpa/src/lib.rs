@@ -42,6 +42,10 @@ pub const RUNTIME_LOG_TARGET: &str = "runtime::grandpa";
 /// Key type for GRANDPA module.
 pub const KEY_TYPE: sp_core::crypto::KeyTypeId = sp_application_crypto::key_types::GRANDPA;
 
+/// Post-quantum keys, set changes and co-signatures.
+#[cfg(feature = "pq")]
+pub mod pq;
+
 mod app {
 	use sp_application_crypto::{app_crypto, ed25519, key_types::GRANDPA};
 	app_crypto!(ed25519, GRANDPA);

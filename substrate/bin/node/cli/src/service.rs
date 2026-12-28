@@ -80,6 +80,17 @@ type FullBeefyBlockImport<InnerBlockImport> = beefy::import::BeefyBlockImport<
 	InnerBlockImport,
 	beefy_primitives::ecdsa_crypto::AuthorityId,
 >;
+/// BABE block import wrapped by the PQ seal import.
+type FullBabeBlockImport = sc_consensus_pq_seal::PqSealBlockImport<
+	sc_consensus_babe::BabeBlockImport<
+		Block,
+		FullClient,
+		FullBeefyBlockImport<FullGrandpaBlockImport>,
+		BabeCreateInherentDataProviders<Block>,
+		FullSelectChain,
+	>,
+	FullClient,
+>;
 
 /// The transaction pool type definition.
 pub type TransactionPool = sc_transaction_pool::TransactionPoolHandle<Block, FullClient>;
@@ -179,6 +190,7 @@ pub fn new_partial(
 	config: &Configuration,
 	mixnet_config: Option<&sc_mixnet::Config>,
 	statement_store_config: sc_statement_store::Config,
+	pq_seal_override: bool,
 ) -> Result<
 	sc_service::PartialComponents<
 		FullClient,
@@ -191,13 +203,7 @@ pub fn new_partial(
 				sc_rpc::SubscriptionTaskExecutor,
 			) -> Result<jsonrpsee::RpcModule<()>, sc_service::Error>,
 			(
-				sc_consensus_babe::BabeBlockImport<
-					Block,
-					FullClient,
-					FullBeefyBlockImport<FullGrandpaBlockImport>,
-					BabeCreateInherentDataProviders<Block>,
-					FullSelectChain,
-				>,
+				FullBabeBlockImport,
 				grandpa::LinkHalf<Block, FullClient, FullSelectChain>,
 				sc_consensus_babe::BabeLink<Block>,
 				beefy::BeefyVoterLinks<Block, beefy_primitives::ecdsa_crypto::AuthorityId>,
@@ -285,6 +291,20 @@ pub fn new_partial(
 		select_chain.clone(),
 		OffchainTransactionPoolFactory::new(transaction_pool.clone()),
 	)?;
+	let seal_overrides = sc_consensus_pq_seal::SealOverrides {
+		required_as_shadow: pq_seal_override,
+		exemptions: sc_chain_spec::get_extension::<sc_consensus_pq_seal::Exemptions>(
+			config.chain_spec.extensions(),
+		)
+		.cloned()
+		.unwrap_or_default(),
+	};
+	let block_import = sc_consensus_pq_seal::PqSealBlockImport::new(
+		block_import,
+		client.clone(),
+		config.prometheus_registry(),
+		seal_overrides,
+	);
 
 	let (import_queue, babe_worker_handle) =
 		sc_consensus_babe::import_queue(sc_consensus_babe::ImportQueueParams {
@@ -415,16 +435,8 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 	mixnet_config: Option<sc_mixnet::Config>,
 	disable_hardware_benchmarks: bool,
 	statement_store_config: sc_statement_store::Config,
-	with_startup_data: impl FnOnce(
-		&sc_consensus_babe::BabeBlockImport<
-			Block,
-			FullClient,
-			FullBeefyBlockImport<FullGrandpaBlockImport>,
-			BabeCreateInherentDataProviders<Block>,
-			FullSelectChain,
-		>,
-		&sc_consensus_babe::BabeLink<Block>,
-	),
+	pq_seal_override: bool,
+	with_startup_data: impl FnOnce(&FullBabeBlockImport, &sc_consensus_babe::BabeLink<Block>),
 ) -> Result<NewFullBase, ServiceError> {
 	let is_offchain_indexing_enabled = config.offchain_worker.indexing_enabled;
 	let role = config.role;
@@ -455,7 +467,7 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 		transaction_pool,
 		other:
 			(rpc_builder, import_setup, rpc_setup, mut telemetry, statement_store, mixnet_api_backend),
-	} = new_partial(&config, mixnet_config.as_ref(), statement_store_config)?;
+	} = new_partial(&config, mixnet_config.as_ref(), statement_store_config, pq_seal_override)?;
 
 	let metrics = N::register_notification_metrics(
 		config.prometheus_config.as_ref().map(|cfg| &cfg.registry),
@@ -480,6 +492,16 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 			Arc::clone(&peer_store_handle),
 		);
 	net_config.add_notification_protocol(grandpa_protocol_config);
+
+	let grandpa_pq_protocol_name =
+		grandpa::pq_protocol_standard_name(&genesis_hash, &config.chain_spec);
+	let (grandpa_pq_protocol_config, grandpa_pq_notification_service) =
+		grandpa::grandpa_pq_peers_set_config::<_, N>(
+			grandpa_pq_protocol_name.clone(),
+			metrics.clone(),
+			Arc::clone(&peer_store_handle),
+		);
+	net_config.add_notification_protocol(grandpa_pq_protocol_config);
 
 	let beefy_gossip_proto_name =
 		beefy::gossip_protocol_name(&genesis_hash, config.chain_spec.fork_id());
@@ -612,6 +634,11 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 			transaction_pool.clone(),
 			prometheus_registry.as_ref(),
 			telemetry.as_ref().map(|x| x.handle()),
+		);
+		let proposer = sc_consensus_pq_seal::PqSealProposerFactory::new(
+			proposer,
+			client.clone(),
+			keystore_container.keystore(),
 		);
 
 		let client_clone = client.clone();
@@ -772,6 +799,11 @@ pub fn new_full_base<N: NetworkBackend<Block, <Block as BlockT>::Hash>>(
 			prometheus_registry: prometheus_registry.clone(),
 			shared_voter_state,
 			offchain_tx_pool_factory: OffchainTransactionPoolFactory::new(transaction_pool.clone()),
+			pq: Some(grandpa::GrandpaPqParams {
+				protocol_name: grandpa_pq_protocol_name,
+				notification_service: grandpa_pq_notification_service,
+				spawn_handle: Box::new(task_manager.spawn_handle()),
+			}),
 		};
 
 		// the GRANDPA voter task is considered infallible, i.e.
@@ -858,6 +890,7 @@ pub fn new_full(config: Configuration, cli: Cli) -> Result<TaskManager, ServiceE
 				mixnet_config,
 				cli.no_hardware_benchmarks,
 				statement_store_config,
+				cli.pq_seal_override,
 				|_, _| (),
 			)
 			.map(|NewFullBase { task_manager, .. }| task_manager)?;
@@ -869,6 +902,7 @@ pub fn new_full(config: Configuration, cli: Cli) -> Result<TaskManager, ServiceE
 				mixnet_config,
 				cli.no_hardware_benchmarks,
 				statement_store_config,
+				cli.pq_seal_override,
 				|_, _| (),
 			)
 			.map(|NewFullBase { task_manager, .. }| task_manager)?;
@@ -890,7 +924,7 @@ pub fn new_full(config: Configuration, cli: Cli) -> Result<TaskManager, ServiceE
 
 #[cfg(test)]
 mod tests {
-	use crate::service::{new_full_base, NewFullBase};
+	use crate::service::{new_full_base, FullBabeBlockImport, NewFullBase};
 	use codec::Encode;
 	use kitchensink_runtime::{
 		constants::{currency::CENTS, time::SLOT_DURATION},
@@ -957,7 +991,8 @@ mod tests {
 						None,
 						false,
 						Default::default(),
-						|block_import: &sc_consensus_babe::BabeBlockImport<Block, _, _, _, _>,
+						false,
+						|block_import: &FullBabeBlockImport,
 						 babe_link: &sc_consensus_babe::BabeLink<Block>| {
 							setup_handles = Some((block_import.clone(), babe_link.clone()));
 						},
@@ -1176,6 +1211,7 @@ mod tests {
 						None,
 						false,
 						Default::default(),
+						false,
 						|_, _| (),
 					)?;
 				Ok(sc_service_test::TestNetComponents::new(

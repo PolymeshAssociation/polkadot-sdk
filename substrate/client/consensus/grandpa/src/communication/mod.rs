@@ -46,7 +46,10 @@ use finality_grandpa::{
 	voter_set::VoterSet,
 	Message::{Precommit, Prevote, PrimaryPropose},
 };
-use sc_network::{NetworkBlock, NetworkSyncForkRequest, NotificationService, ReputationChange};
+use sc_network::{
+	types::ProtocolName, NetworkBlock, NetworkSyncForkRequest, NotificationService,
+	ReputationChange,
+};
 use sc_network_gossip::{GossipEngine, Network as GossipNetwork};
 use sc_telemetry::{telemetry, TelemetryHandle, CONSENSUS_DEBUG, CONSENSUS_INFO};
 use sp_keystore::KeystorePtr;
@@ -65,6 +68,7 @@ use sp_consensus_grandpa::{AuthorityId, AuthoritySignature, RoundNumber, SetId a
 
 pub mod gossip;
 mod periodic;
+pub mod pq;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -87,12 +91,21 @@ pub mod grandpa_protocol_name {
 		genesis_hash: &Hash,
 		chain_spec: &Box<dyn ChainSpec>,
 	) -> ProtocolName {
+		with_chain_prefix(genesis_hash, chain_spec, NAME)
+	}
+
+	/// `name` under the genesis hash and fork id of the chain.
+	pub(crate) fn with_chain_prefix<Hash: AsRef<[u8]>>(
+		genesis_hash: &Hash,
+		chain_spec: &Box<dyn ChainSpec>,
+		name: &str,
+	) -> ProtocolName {
 		let genesis_hash = genesis_hash.as_ref();
 		let chain_prefix = match chain_spec.fork_id() {
 			Some(fork_id) => format!("/{}/{}", array_bytes::bytes2hex("", genesis_hash), fork_id),
 			None => format!("/{}", array_bytes::bytes2hex("", genesis_hash)),
 		};
-		format!("{}{}", chain_prefix, NAME).into()
+		format!("{}{}", chain_prefix, name).into()
 	}
 }
 
@@ -234,6 +247,9 @@ pub(crate) struct NetworkBridge<B: BlockT, N: Network<B>, S: Syncing<B>> {
 	// multi-producer-*multi*-consumer channel implementation.
 	gossip_validator_report_stream: Arc<Mutex<TracingUnboundedReceiver<PeerReport>>>,
 
+	/// `/grandpa-pq/1`, when the node runs it.
+	pq: Option<pq::PqHandle<B>>,
+
 	telemetry: Option<TelemetryHandle>,
 }
 
@@ -241,19 +257,21 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> Unpin for NetworkBridge<B, N, S> {
 
 impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 	/// Create a new NetworkBridge to the given NetworkService. Returns the service
-	/// handle.
+	/// handle, and with `pq` the `/grandpa-pq/1` task to run beside it.
 	/// On creation it will register previous rounds' votes with the gossip
 	/// service taken from the VoterSetState.
 	pub(crate) fn new(
 		service: N,
 		sync: S,
 		notification_service: Box<dyn NotificationService>,
+		pq: Option<(ProtocolName, Box<dyn NotificationService>, Option<pq::PqCompletedRound<B>>)>,
 		config: crate::Config,
 		set_state: crate::environment::SharedVoterSetState<B>,
 		prometheus_registry: Option<&Registry>,
 		telemetry: Option<TelemetryHandle>,
-	) -> Self {
+	) -> (Self, Option<pq::PqWorker<B>>) {
 		let protocol = config.protocol_name.clone();
+		let keystore = config.keystore.clone();
 		let (validator, report_stream) =
 			GossipValidator::new(config, set_state.clone(), prometheus_registry, telemetry.clone());
 
@@ -304,7 +322,24 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 		let (neighbor_packet_worker, neighbor_packet_sender) =
 			periodic::NeighborPacketWorker::new(NEIGHBOR_REBROADCAST_PERIOD);
 
-		NetworkBridge {
+		let (pq, pq_worker) = match pq {
+			Some((pq_protocol, pq_notification_service, pq_completed)) => {
+				let (handle, worker) = pq::pq_network(
+					service.clone(),
+					sync.clone(),
+					pq_notification_service,
+					pq_protocol,
+					validator.clone(),
+					keystore,
+					pq_completed,
+					prometheus_registry,
+				);
+				(Some(handle), Some(worker))
+			},
+			None => (None, None),
+		};
+
+		let bridge = NetworkBridge {
 			service,
 			sync,
 			gossip_engine,
@@ -312,8 +347,10 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 			neighbor_sender: neighbor_packet_sender,
 			neighbor_packet_worker: Arc::new(Mutex::new(neighbor_packet_worker)),
 			gossip_validator_report_stream: Arc::new(Mutex::new(report_stream)),
+			pq,
 			telemetry,
-		}
+		};
+		(bridge, pq_worker)
 	}
 
 	/// Note the beginning of a new round to the `GossipValidator`.
@@ -330,13 +367,16 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 	}
 
 	/// Get a stream of signature-checked round messages from the network as well as a sink for
-	/// round messages to the network all within the current set.
+	/// round messages to the network all within the current set. With `pq_voters`, the local
+	/// votes get their post-quantum signatures and every vote goes to the pairing; under phase
+	/// `Required` a vote reaches the stream only once paired.
 	pub(crate) fn round_communication(
 		&self,
 		keystore: Option<LocalIdKeystore>,
 		round: Round,
 		set_id: SetId,
 		voters: Arc<VoterSet<AuthorityId>>,
+		pq_voters: Option<Arc<pq::PqVoters>>,
 		has_voted: HasVoted<B::Header>,
 	) -> (impl Stream<Item = SignedMessage<B::Header>> + Unpin, OutgoingMessages<B>) {
 		self.note_round(round, set_id, &voters);
@@ -349,6 +389,12 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 				None
 			}
 		});
+
+		if let Some(pq) = &self.pq {
+			pq.note_round(set_id.0, round.0, pq_voters.clone(), voters.clone());
+		}
+		let pq = self.pq.clone().zip(pq_voters);
+		let local_id = keystore.as_ref().map(|ks| ks.local_id().clone());
 
 		let topic = round_topic::<B>(round.0, set_id.0);
 		let telemetry = self.telemetry.clone();
@@ -426,6 +472,7 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 			network: self.gossip_engine.clone(),
 			sender: tx,
 			has_voted,
+			pq: pq.clone(),
 			telemetry: self.telemetry.clone(),
 		};
 
@@ -434,15 +481,36 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 		// vote-import-pipeline.
 		let incoming = stream::select(incoming, out_rx);
 
+		let released = match &pq {
+			Some((pq, pq_voters)) if pq_voters.required() => {
+				future::Either::Left(pq.released_votes(set_id.0, round.0))
+			},
+			_ => future::Either::Right(stream::empty()),
+		};
+		let incoming = incoming.filter(move |signed| {
+			let pass = match &pq {
+				Some((pq, pq_voters)) => {
+					let counted = local_id.as_ref() != Some(&signed.id);
+					pq.note_classical(pq_voters, round.0, signed, counted)
+				},
+				None => true,
+			};
+			future::ready(pass)
+		});
+		let incoming = stream::select(incoming, released);
+
 		(incoming, outgoing)
 	}
 
-	/// Set up the global communication streams.
+	/// Set up the global communication streams. With `pq_voters` the commits go out with their
+	/// post-quantum signatures, and under phase `Required` commits and catch-ups come only from
+	/// `/grandpa-pq/1`.
 	pub(crate) fn global_communication(
 		&self,
 		set_id: SetId,
 		voters: Arc<VoterSet<AuthorityId>>,
 		is_voter: bool,
+		pq_voters: Option<Arc<pq::PqVoters>>,
 	) -> (
 		impl Stream<Item = CommunicationIn<B>>,
 		impl Sink<CommunicationOutH<B, B::Hash>, Error = Error> + Unpin,
@@ -452,6 +520,11 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 			voters.iter().map(|(v, _)| v.clone()).collect(),
 			|to, neighbor| self.neighbor_sender.send(to, neighbor),
 		);
+		if let Some(pq) = &self.pq {
+			pq.note_set(set_id.0, pq_voters.clone(), voters.clone());
+		}
+		let pq = self.pq.clone().zip(pq_voters);
+		let pq_required = pq.clone().filter(|(_, pq_voters)| pq_voters.required());
 
 		let topic = global_topic::<B>(set_id.0);
 		let incoming = incoming_global(
@@ -460,8 +533,22 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 			voters,
 			self.validator.clone(),
 			self.neighbor_sender.clone(),
+			pq_required.is_some(),
 			self.telemetry.clone(),
 		);
+		let incoming = match pq_required {
+			Some((pq, _)) => future::Either::Left(stream::select(
+				incoming,
+				pq_incoming_global(
+					pq,
+					set_id,
+					self.gossip_engine.clone(),
+					self.validator.clone(),
+					self.neighbor_sender.clone(),
+				),
+			)),
+			None => future::Either::Right(incoming),
+		};
 
 		let outgoing = CommitsOut::<B>::new(
 			self.gossip_engine.clone(),
@@ -469,6 +556,7 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 			is_voter,
 			self.validator.clone(),
 			self.neighbor_sender.clone(),
+			pq,
 			self.telemetry.clone(),
 		);
 
@@ -480,24 +568,68 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> NetworkBridge<B, N, S> {
 		(incoming, outgoing)
 	}
 
-	/// Directly gossip a commit message to the network.
+	/// Directly gossip a commit message to the network, with `pq_voters` also with its
+	/// post-quantum signatures.
 	pub(crate) fn gossip_commit(
 		&self,
 		round: RoundNumber,
 		set_id: SetIdNumber,
 		commit: Commit<B::Header>,
+		pq_voters: Option<&pq::PqVoters>,
 	) {
 		let target_number = commit.target_number;
+		let compact_commit = compact_commit::<B>(commit);
+		if let (Some(pq), Some(pq_voters)) = (&self.pq, pq_voters) {
+			pq.gossip_commit(pq_voters, round, &compact_commit);
+		}
 		let round = Round(round);
 		let set_id = SetId(set_id);
 		let topic = global_topic::<B>(set_id.0);
-		let encoded = encode_commit_message::<B>(round, set_id, commit);
+		let encoded = encode_commit_message::<B>(round, set_id, compact_commit);
 
 		self.validator
 			.note_commit_finalized(round, set_id, target_number, |to, neighbor| {
 				self.neighbor_sender.send(to, neighbor)
 			});
 		self.gossip_engine.lock().gossip_message(topic, encoded, false);
+	}
+
+	/// The post-quantum justification of `commit` of round `round`, if the pairing has the
+	/// signature of each precommit.
+	pub(crate) fn pq_justification(
+		&self,
+		pq_voters: &pq::PqVoters,
+		round: RoundNumber,
+		commit: &Commit<B::Header>,
+	) -> Option<sp_consensus_grandpa::pq::PqJustification> {
+		self.pq.as_ref()?.justification(pq_voters, round, commit)
+	}
+
+	/// The post-quantum signatures of the two votes `first` and `second` of voter `id` in round
+	/// `round`.
+	pub(crate) fn pq_equivocation_signatures(
+		&self,
+		pq_voters: &pq::PqVoters,
+		round: RoundNumber,
+		id: &AuthorityId,
+		first: finality_grandpa::Message<B::Hash, NumberFor<B>>,
+		second: finality_grandpa::Message<B::Hash, NumberFor<B>>,
+	) -> Option<(
+		sp_consensus_grandpa::pq::AuthoritySignature,
+		sp_consensus_grandpa::pq::AuthoritySignature,
+	)> {
+		self.pq.as_ref()?.equivocation_signatures(pq_voters, round, id, first, second)
+	}
+
+	/// Notes completed round `round` with `votes`. Returns the encoded post-quantum signatures to
+	/// persist under phase `Required`.
+	pub(crate) fn pq_note_completed(
+		&self,
+		pq_voters: &pq::PqVoters,
+		round: RoundNumber,
+		votes: &[SignedMessage<B::Header>],
+	) -> Option<Vec<u8>> {
+		self.pq.as_ref()?.note_completed(pq_voters, round, votes)
 	}
 
 	/// Notifies the sync service to try and sync the given block from the given
@@ -565,6 +697,7 @@ fn incoming_global<B: BlockT>(
 	voters: Arc<VoterSet<AuthorityId>>,
 	gossip_validator: Arc<GossipValidator<B>>,
 	neighbor_sender: periodic::NeighborPacketSender<B>,
+	pq_required: bool,
 	telemetry: Option<TelemetryHandle>,
 ) -> impl Stream<Item = CommunicationIn<B>> {
 	let process_commit = {
@@ -689,6 +822,8 @@ fn incoming_global<B: BlockT>(
 		})
 		.filter_map(move |(notification, msg)| {
 			future::ready(match msg {
+				// Under phase `Required` these come from `/grandpa-pq/1`.
+				GossipMessage::Commit(_) | GossipMessage::CatchUp(_) if pq_required => None,
 				GossipMessage::Commit(msg) => {
 					process_commit(msg, notification, &gossip_engine, &gossip_validator, &voters)
 				},
@@ -703,6 +838,61 @@ fn incoming_global<B: BlockT>(
 		})
 }
 
+/// The commits and catch-ups of set `set_id` from `/grandpa-pq/1`, which have passed the checks
+/// of `incoming_global` and the post-quantum signature checks. A good commit is noted and gossiped
+/// on `/grandpa/1` as well.
+fn pq_incoming_global<B: BlockT>(
+	pq: pq::PqHandle<B>,
+	set_id: SetId,
+	gossip_engine: Arc<Mutex<GossipEngine<B>>>,
+	gossip_validator: Arc<GossipValidator<B>>,
+	neighbor_sender: periodic::NeighborPacketSender<B>,
+) -> impl Stream<Item = CommunicationIn<B>> {
+	pq.global_messages(set_id.0).map(move |message| match message {
+		pq::PqGlobal::Commit { round, set_id, commit, sender } => {
+			let finalized_number = commit.target_number;
+			let classical = GossipMessage::<B>::Commit(FullCommitMessage {
+				round,
+				set_id,
+				message: commit.clone(),
+			})
+			.encode();
+			let pq = pq.clone();
+			let gossip_engine = gossip_engine.clone();
+			let gossip_validator = gossip_validator.clone();
+			let neighbor_sender = neighbor_sender.clone();
+			let cb = move |outcome| match outcome {
+				voter::CommitProcessingOutcome::Good(_) => {
+					gossip_validator.note_commit_finalized(
+						round,
+						set_id,
+						finalized_number,
+						|to, neighbor| neighbor_sender.send(to, neighbor),
+					);
+					gossip_engine.lock().gossip_message(
+						global_topic::<B>(set_id.0),
+						classical.clone(),
+						false,
+					);
+				},
+				voter::CommitProcessingOutcome::Bad(_) => pq.report(sender, cost::INVALID_COMMIT),
+			};
+			voter::CommunicationIn::Commit(round.0, commit, voter::Callback::Work(Box::new(cb)))
+		},
+		pq::PqGlobal::CatchUp { catch_up, sender } => {
+			let pq = pq.clone();
+			let gossip_validator = gossip_validator.clone();
+			let cb = move |outcome| {
+				if let voter::CatchUpProcessingOutcome::Bad(_) = outcome {
+					pq.report(sender, cost::INVALID_CATCH_UP);
+				}
+				gossip_validator.note_catch_up_message_processed();
+			};
+			voter::CommunicationIn::CatchUp(catch_up, voter::Callback::Work(Box::new(cb)))
+		},
+	})
+}
+
 impl<B: BlockT, N: Network<B>, S: Syncing<B>> Clone for NetworkBridge<B, N, S> {
 	fn clone(&self) -> Self {
 		NetworkBridge {
@@ -713,6 +903,7 @@ impl<B: BlockT, N: Network<B>, S: Syncing<B>> Clone for NetworkBridge<B, N, S> {
 			neighbor_sender: self.neighbor_sender.clone(),
 			neighbor_packet_worker: self.neighbor_packet_worker.clone(),
 			gossip_validator_report_stream: self.gossip_validator_report_stream.clone(),
+			pq: self.pq.clone(),
 			telemetry: self.telemetry.clone(),
 		}
 	}
@@ -740,6 +931,7 @@ pub(crate) struct OutgoingMessages<Block: BlockT> {
 	sender: mpsc::Sender<SignedMessage<Block::Header>>,
 	network: Arc<Mutex<GossipEngine<Block>>>,
 	has_voted: HasVoted<Block::Header>,
+	pq: Option<(pq::PqHandle<Block>, Arc<pq::PqVoters>)>,
 	telemetry: Option<TelemetryHandle>,
 }
 
@@ -823,6 +1015,10 @@ impl<Block: BlockT> Sink<Message<Block::Header>> for OutgoingMessages<Block> {
 			// propagate the message to peers
 			let topic = round_topic::<Block>(self.round, self.set_id);
 			self.network.lock().gossip_message(topic, message.encode(), false);
+
+			if let Some((pq, pq_voters)) = &self.pq {
+				pq.sign(pq_voters, self.round, keystore.local_id(), signed.message.clone());
+			}
 
 			// forward the message to the inner sender.
 			return self.sender.start_send(signed).map_err(|e| {
@@ -1035,25 +1231,28 @@ fn check_catch_up<Block: BlockT>(
 	Ok(())
 }
 
-/// Encode a commit into a gossip message.
-fn encode_commit_message<Block: BlockT>(
-	round: Round,
-	set_id: SetId,
-	commit: Commit<Block::Header>,
-) -> Vec<u8> {
+/// The compact form of `commit`.
+fn compact_commit<Block: BlockT>(commit: Commit<Block::Header>) -> CompactCommit<Block::Header> {
 	let (precommits, auth_data) = commit
 		.precommits
 		.into_iter()
 		.map(|signed| (signed.precommit, (signed.signature, signed.id)))
 		.unzip();
 
-	let compact_commit = CompactCommit::<Block::Header> {
+	CompactCommit::<Block::Header> {
 		target_hash: commit.target_hash,
 		target_number: commit.target_number,
 		precommits,
 		auth_data,
-	};
+	}
+}
 
+/// Encode a commit into a gossip message.
+fn encode_commit_message<Block: BlockT>(
+	round: Round,
+	set_id: SetId,
+	compact_commit: CompactCommit<Block::Header>,
+) -> Vec<u8> {
 	let message = GossipMessage::Commit(FullCommitMessage::<Block> {
 		round,
 		set_id,
@@ -1070,6 +1269,7 @@ struct CommitsOut<Block: BlockT> {
 	is_voter: bool,
 	gossip_validator: Arc<GossipValidator<Block>>,
 	neighbor_sender: periodic::NeighborPacketSender<Block>,
+	pq: Option<(pq::PqHandle<Block>, Arc<pq::PqVoters>)>,
 	telemetry: Option<TelemetryHandle>,
 }
 
@@ -1081,6 +1281,7 @@ impl<Block: BlockT> CommitsOut<Block> {
 		is_voter: bool,
 		gossip_validator: Arc<GossipValidator<Block>>,
 		neighbor_sender: periodic::NeighborPacketSender<Block>,
+		pq: Option<(pq::PqHandle<Block>, Arc<pq::PqVoters>)>,
 		telemetry: Option<TelemetryHandle>,
 	) -> Self {
 		CommitsOut {
@@ -1089,6 +1290,7 @@ impl<Block: BlockT> CommitsOut<Block> {
 			is_voter,
 			gossip_validator,
 			neighbor_sender,
+			pq,
 			telemetry,
 		}
 	}
@@ -1122,7 +1324,11 @@ impl<Block: BlockT> Sink<(RoundNumber, Commit<Block::Header>)> for CommitsOut<Bl
 
 		let target_number = commit.target_number;
 		let topic = global_topic::<Block>(self.set_id.0);
-		let encoded = encode_commit_message::<Block>(round, self.set_id, commit);
+		let compact_commit = compact_commit::<Block>(commit);
+		if let Some((pq, pq_voters)) = &self.pq {
+			pq.gossip_commit(pq_voters, round.0, &compact_commit);
+		}
+		let encoded = encode_commit_message::<Block>(round, self.set_id, compact_commit);
 
 		// the gossip validator needs to be made aware of the best commit-height we know of
 		// before gossiping
