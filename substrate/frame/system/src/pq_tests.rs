@@ -420,3 +420,53 @@ fn signature_checks_are_weighed() {
 		assert_eq!(xt.extension_weight(), ml_dsa65 + read);
 	});
 }
+
+/// SLH-DSA (hash-based) keys work like the other post-quantum schemes: native accounts, key
+/// registration, hybrid upgrades and their weights.
+#[cfg(feature = "slh-dsa-sha2-128s")]
+#[test]
+fn slh_dsa_accounts_work() {
+	use crate::verify_weights::WeightInfo;
+	use sp_core::slh_dsa_sha2_128s as slh;
+	type W = <Test as Config>::VerifyWeightInfo;
+
+	fn slh_sig(pair: &slh::Pair, who: &AccountId32, include_key: bool) -> PqMultiSignature {
+		let key_hash = PqMultiSigner::from(pair.public()).key_hash();
+		let m = pq_signed_message(PQ_TX_DOMAIN, who, include_key, &key_hash, &payload());
+		SignatureWithKey { public: include_key.then(|| pair.public()), signature: pair.sign(&m) }
+			.into()
+	}
+
+	new_test_ext().execute_with(|| {
+		let read = RocksDbWeight::get().reads(1);
+		let extra = W::verify_slh_dsa_sha2_128s().saturating_sub(W::verify_sr25519());
+		assert!(extra.ref_time() > 0);
+
+		// A native account: with its key, then registered and without it.
+		let pq = slh::Pair::from_string("//Bob", None).unwrap();
+		let key = PqMultiSigner::from(pq.public());
+		let native = key.clone().into_account();
+		assert!(is_pq_account_id(&native));
+		assert_eq!(check_weight(&native, slh_sig(&pq, &native, true)), Ok(extra));
+		assert_eq!(check(&native, slh_sig(&pq, &native, false)), BAD_PROOF);
+		assert_ok!(System::register_account_key(RuntimeOrigin::signed(native.clone()), key));
+		assert_eq!(check_weight(&native, slh_sig(&pq, &native, false)), Ok(extra + read));
+
+		// A classical account upgraded to a hybrid sr25519 + SLH-DSA key.
+		let ec = sr("//Alice");
+		let pq = slh::Pair::from_string("//Alice", None).unwrap();
+		let id = classical_id(&ec);
+		let hybrid = HybridKey { ec: EcPublicKey::Sr25519(ec.public()), pq: pq.public().into() };
+		let key = PqMultiSigner::from(hybrid.clone());
+		assert_ok!(System::upgrade_account_key(
+			RuntimeOrigin::signed(id.clone()),
+			key.clone(),
+			pq.sign(&key.upgrade_message(&id)).into(),
+		));
+		let pq_half = pq.sign(&hybrid.pq_message(&hybrid.account_id(), &payload()));
+		let sig =
+			HybridSignature { ec: EcSignature::Sr25519(ec.sign(&payload())), pq: pq_half.into() };
+		assert_eq!(check_weight(&id, sig.into()), Ok(extra + read));
+		assert_eq!(check(&id, classical_sig(&ec)), BAD_PROOF);
+	});
+}

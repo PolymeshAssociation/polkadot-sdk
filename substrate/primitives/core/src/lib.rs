@@ -97,9 +97,25 @@ pub mod paired_crypto;
 	feature = "ml-dsa-65",
 	feature = "ml-dsa-87",
 	feature = "fn-dsa-512",
-	feature = "fn-dsa-1024"
+	feature = "fn-dsa-1024",
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
 ))]
 pub mod pq;
+#[cfg(any(
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
+))]
+#[macro_use]
+mod slh_dsa;
+#[cfg(feature = "slh-dsa-sha2-128s")]
+pub mod slh_dsa_sha2_128s;
+#[cfg(feature = "slh-dsa-sha2-192s")]
+pub mod slh_dsa_sha2_192s;
+#[cfg(feature = "slh-dsa-sha2-256s")]
+pub mod slh_dsa_sha2_256s;
 pub mod sr25519;
 
 #[cfg(feature = "bls-experimental")]

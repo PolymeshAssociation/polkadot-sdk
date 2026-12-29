@@ -87,10 +87,16 @@ pub trait WeightInfo {
 	// verification weights are in `Config::VerifyWeightInfo` (`crate::verify_weights`).
 
 	/// Default: a conservative estimate (a PQ signature check, the deposit, and reads and writes
-	/// of up to about 2.7 KB).
+	/// of up to about 2.7 KB). SLH-DSA proofs are the slowest to check: up to about 3.4 ms when
+	/// verified in the runtime (`sp-runtime`'s `pq-runtime-verify`).
 	#[cfg(feature = "pq")]
 	fn upgrade_account_key() -> Weight {
-		Weight::from_parts(2_000_000_000, 6_000)
+		let slh_dsa = cfg!(any(
+			feature = "slh-dsa-sha2-128s",
+			feature = "slh-dsa-sha2-192s",
+			feature = "slh-dsa-sha2-256s"
+		));
+		Weight::from_parts(if slh_dsa { 5_000_000_000 } else { 2_000_000_000 }, 6_000)
 	}
 	/// Default: a conservative estimate (the deposit, and reads and writes of up to about
 	/// 2.7 KB).

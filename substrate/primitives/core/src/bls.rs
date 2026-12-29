@@ -230,7 +230,7 @@ impl<T: BlsBound> TraitPair for Pair<T> {
 
 	fn verify<M: AsRef<[u8]>>(sig: &Self::Signature, message: M, pubkey: &Self::Public) -> bool {
 		let pubkey_array: [u8; PUBLIC_KEY_SERIALIZED_SIZE] =
-			match <[u8; PUBLIC_KEY_SERIALIZED_SIZE]>::try_from(pubkey.as_ref()) {
+			match <[u8; PUBLIC_KEY_SERIALIZED_SIZE]>::try_from(AsRef::<[u8]>::as_ref(pubkey)) {
 				Ok(pk) => pk,
 				Err(_) => return false,
 			};

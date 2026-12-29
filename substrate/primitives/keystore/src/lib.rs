@@ -36,6 +36,12 @@ use sp_core::ml_dsa44;
 use sp_core::ml_dsa65;
 #[cfg(feature = "ml-dsa-87")]
 use sp_core::ml_dsa87;
+#[cfg(feature = "slh-dsa-sha2-128s")]
+use sp_core::slh_dsa_sha2_128s;
+#[cfg(feature = "slh-dsa-sha2-192s")]
+use sp_core::slh_dsa_sha2_192s;
+#[cfg(feature = "slh-dsa-sha2-256s")]
+use sp_core::slh_dsa_sha2_256s;
 #[cfg(feature = "bls-experimental")]
 use sp_core::{bls381, ecdsa_bls381};
 use sp_core::{
@@ -397,6 +403,15 @@ pub trait Keystore: Send + Sync {
 	/// Returns all `FN-DSA-1024` public keys for the given key type.
 	#[cfg(feature = "fn-dsa-1024")]
 	fn fn_dsa1024_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa1024::Public>;
+	/// Returns all `SLH-DSA-SHA2-128s` public keys for the given key type.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_128s::Public>;
+	/// Returns all `SLH-DSA-SHA2-192s` public keys for the given key type.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_192s::Public>;
+	/// Returns all `SLH-DSA-SHA2-256s` public keys for the given key type.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_256s::Public>;
 
 	/// Generate a new `FN-DSA-1024` key pair for the given key type and an optional seed.
 	///
@@ -408,6 +423,36 @@ pub trait Keystore: Send + Sync {
 		key_type: KeyTypeId,
 		seed: Option<&str>,
 	) -> Result<fn_dsa1024::Public, Error>;
+	/// Generate a new `SLH-DSA-SHA2-128s` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_128s::Public, Error>;
+	/// Generate a new `SLH-DSA-SHA2-192s` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_192s::Public, Error>;
+	/// Generate a new `SLH-DSA-SHA2-256s` key pair for the given key type and an optional seed.
+	///
+	/// Returns the public key of the generated key pair or an `Err` if something failed during
+	/// key generation.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_256s::Public, Error>;
 
 	/// Generate an `FN-DSA-1024` signature (empty context) for a given message.
 	///
@@ -420,6 +465,39 @@ pub trait Keystore: Send + Sync {
 		public: &fn_dsa1024::Public,
 		msg: &[u8],
 	) -> Result<Option<fn_dsa1024::Signature>, Error>;
+	/// Generate an `SLH-DSA-SHA2-128s` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_128s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_128s::Signature>, Error>;
+	/// Generate an `SLH-DSA-SHA2-192s` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_192s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_192s::Signature>, Error>;
+	/// Generate an `SLH-DSA-SHA2-256s` signature (empty context) for a given message.
+	///
+	/// Returns `None` if the given `key_type` and `public` combination doesn't exist in the
+	/// keystore. An `Err` is returned if generating the signature itself failed.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_256s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_256s::Signature>, Error>;
 
 	/// Returns all bls12-381 public keys for the given key type.
 	#[cfg(feature = "bls-experimental")]
@@ -621,6 +699,24 @@ pub trait Keystore: Send + Sync {
 					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
 				self.fn_dsa1024_sign(id, &public, msg)?.map(|s| s.encode())
 			},
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			slh_dsa_sha2_128s::CRYPTO_ID => {
+				let public = slh_dsa_sha2_128s::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.slh_dsa_sha2_128s_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			slh_dsa_sha2_192s::CRYPTO_ID => {
+				let public = slh_dsa_sha2_192s::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.slh_dsa_sha2_192s_sign(id, &public, msg)?.map(|s| s.encode())
+			},
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			slh_dsa_sha2_256s::CRYPTO_ID => {
+				let public = slh_dsa_sha2_256s::Public::from_slice(public)
+					.map_err(|_| Error::ValidationError("Invalid public key format".into()))?;
+				self.slh_dsa_sha2_256s_sign(id, &public, msg)?.map(|s| s.encode())
+			},
 			_ => return Err(Error::KeyNotSupported(id)),
 		};
 		Ok(signature)
@@ -728,6 +824,18 @@ impl<T: Keystore + ?Sized> Keystore for Arc<T> {
 	fn fn_dsa1024_public_keys(&self, key_type: KeyTypeId) -> Vec<fn_dsa1024::Public> {
 		(**self).fn_dsa1024_public_keys(key_type)
 	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_128s::Public> {
+		(**self).slh_dsa_sha2_128s_public_keys(key_type)
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_192s::Public> {
+		(**self).slh_dsa_sha2_192s_public_keys(key_type)
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_256s::Public> {
+		(**self).slh_dsa_sha2_256s_public_keys(key_type)
+	}
 
 	#[cfg(feature = "fn-dsa-1024")]
 	fn fn_dsa1024_generate_new(
@@ -736,6 +844,30 @@ impl<T: Keystore + ?Sized> Keystore for Arc<T> {
 		seed: Option<&str>,
 	) -> Result<fn_dsa1024::Public, Error> {
 		(**self).fn_dsa1024_generate_new(key_type, seed)
+	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_128s::Public, Error> {
+		(**self).slh_dsa_sha2_128s_generate_new(key_type, seed)
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_192s::Public, Error> {
+		(**self).slh_dsa_sha2_192s_generate_new(key_type, seed)
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_256s::Public, Error> {
+		(**self).slh_dsa_sha2_256s_generate_new(key_type, seed)
 	}
 
 	#[cfg(feature = "fn-dsa-1024")]
@@ -746,6 +878,33 @@ impl<T: Keystore + ?Sized> Keystore for Arc<T> {
 		msg: &[u8],
 	) -> Result<Option<fn_dsa1024::Signature>, Error> {
 		(**self).fn_dsa1024_sign(key_type, public, msg)
+	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_128s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_128s::Signature>, Error> {
+		(**self).slh_dsa_sha2_128s_sign(key_type, public, msg)
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_192s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_192s::Signature>, Error> {
+		(**self).slh_dsa_sha2_192s_sign(key_type, public, msg)
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_256s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_256s::Signature>, Error> {
+		(**self).slh_dsa_sha2_256s_sign(key_type, public, msg)
 	}
 
 	fn sr25519_public_keys(&self, key_type: KeyTypeId) -> Vec<sr25519::Public> {
@@ -1027,3 +1186,6 @@ sp_core::generate_feature_enabled_macro!(ml_dsa87_enabled, feature = "ml-dsa-87"
 sp_core::generate_feature_enabled_macro!(fn_dsa512_enabled, feature = "fn-dsa-512", $);
 
 sp_core::generate_feature_enabled_macro!(fn_dsa1024_enabled, feature = "fn-dsa-1024", $);
+sp_core::generate_feature_enabled_macro!(slh_dsa_sha2_128s_enabled, feature = "slh-dsa-sha2-128s", $);
+sp_core::generate_feature_enabled_macro!(slh_dsa_sha2_192s_enabled, feature = "slh-dsa-sha2-192s", $);
+sp_core::generate_feature_enabled_macro!(slh_dsa_sha2_256s_enabled, feature = "slh-dsa-sha2-256s", $);
