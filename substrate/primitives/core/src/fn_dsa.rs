@@ -152,6 +152,16 @@ macro_rules! impl_fn_dsa {
 			secret: [u8; SECRET_KEY_SERIALIZED_SIZE],
 		}
 
+		impl Drop for Pair {
+			fn drop(&mut self) {
+				use zeroize::Zeroize;
+				self.key_seed.zeroize();
+				self.secret.zeroize();
+			}
+		}
+
+		impl zeroize::ZeroizeOnDrop for Pair {}
+
 		impl TraitPair for Pair {
 			type Public = Public;
 			type Seed = Seed;
@@ -160,20 +170,24 @@ macro_rules! impl_fn_dsa {
 
 			/// Make a key pair from a 64-byte seed (see [`crate::pq`]).
 			fn from_seed_slice(seed_slice: &[u8]) -> Result<Pair, SecretStringError> {
-				let seed =
-					Seed(seed_slice.try_into().map_err(|_| SecretStringError::InvalidSeedLength)?);
-				let key_seed = seed.key_seed(CRYPTO_ID);
-				let mut rng = ChaCha20Rng::from_seed(
-					($keygen_domain, &key_seed).using_encoded(sp_crypto_hashing::blake2_256),
+				let seed = Seed(
+					seed_slice
+						.try_into()
+						.map_err(|_| SecretStringError::InvalidSeedLength)?,
 				);
-				let mut secret = [0u8; SECRET_KEY_SERIALIZED_SIZE];
+				let key_seed = seed.key_seed(CRYPTO_ID);
+				let rng_seed = zeroize::Zeroizing::new(
+					($keygen_domain, &*key_seed).using_encoded(sp_crypto_hashing::blake2_256),
+				);
+				let mut rng = ChaCha20Rng::from_seed(*rng_seed);
+				let mut secret = zeroize::Zeroizing::new([0u8; SECRET_KEY_SERIALIZED_SIZE]);
 				let mut pk = [0u8; PUBLIC_KEY_SERIALIZED_SIZE];
-				KeyGen::default().keygen(LOGN, &mut rng, &mut secret, &mut pk);
+				KeyGen::default().keygen(LOGN, &mut rng, &mut *secret, &mut pk);
 				let public = Public::from_raw(pk);
 				if is_degenerate(&public) {
 					return Err(SecretStringError::InvalidSeed);
 				}
-				Ok(Pair { seed, key_seed, public, secret })
+				Ok(Pair { seed, key_seed: *key_seed, public, secret: *secret })
 			}
 
 			/// Derive a child key from a series of given junctions. Hard junctions only.
@@ -182,7 +196,7 @@ macro_rules! impl_fn_dsa {
 				path: Iter,
 				_seed: Option<Seed>,
 			) -> Result<(Pair, Option<Seed>), DeriveError> {
-				let mut acc = self.seed;
+				let mut acc = self.seed.clone();
 				for j in path {
 					match j {
 						DeriveJunction::Soft(_cc) => return Err(DeriveError::SoftKeyInPath),
@@ -221,7 +235,7 @@ macro_rules! impl_fn_dsa {
 		impl Pair {
 			/// Get the seed for this key.
 			pub fn seed(&self) -> Seed {
-				self.seed
+				self.seed.clone()
 			}
 
 			/// Sign `message` with the domain context `ctx` (at most 255 bytes), with fresh
@@ -238,7 +252,8 @@ macro_rules! impl_fn_dsa {
 					($sign_domain, &self.key_seed, ctx, message)
 						.using_encoded(sp_crypto_hashing::blake2_256)
 				});
-				self.sign_with_rnd(message, ctx, rnd).expect("FN-DSA signing is available")
+				self.sign_with_rnd(message, ctx, rnd)
+					.expect("FN-DSA signing is available")
 			}
 
 			/// Sign with the randomness stream `ChaCha20(rnd)`. `None` on PolkaVM (no FN-DSA
@@ -294,6 +309,7 @@ macro_rules! impl_fn_dsa {
 		#[cfg(test)]
 		mod tests {
 			use super::*;
+
 			use crate::crypto::DEV_PHRASE;
 
 			fn seed(b: u8) -> Seed {

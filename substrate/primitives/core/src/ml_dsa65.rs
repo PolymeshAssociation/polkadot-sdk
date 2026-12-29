@@ -41,4 +41,5 @@ impl_ml_dsa!(
 	gamma1_bits: 19,
 	gamma2_div: 32,
 	w1_bits: 4,
+	acvp: "ml_dsa_65",
 );

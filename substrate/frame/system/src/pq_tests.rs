@@ -422,51 +422,94 @@ fn signature_checks_are_weighed() {
 }
 
 /// SLH-DSA (hash-based) keys work like the other post-quantum schemes: native accounts, key
-/// registration, hybrid upgrades and their weights.
-#[cfg(feature = "slh-dsa-sha2-128s")]
-#[test]
-fn slh_dsa_accounts_work() {
+/// registration, single-key and hybrid upgrades, and their weights.
+#[cfg(all(
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
+))]
+mod slh_dsa {
+	use super::*;
 	use crate::verify_weights::WeightInfo;
-	use sp_core::slh_dsa_sha2_128s as slh;
+	use sp_core::{slh_dsa_sha2_128s, slh_dsa_sha2_192s, slh_dsa_sha2_256s, Pair};
+	use sp_runtime::pq::signing;
+
 	type W = <Test as Config>::VerifyWeightInfo;
 
-	fn slh_sig(pair: &slh::Pair, who: &AccountId32, include_key: bool) -> PqMultiSignature {
-		let key_hash = PqMultiSigner::from(pair.public()).key_hash();
-		let m = pq_signed_message(PQ_TX_DOMAIN, who, include_key, &key_hash, &payload());
-		SignatureWithKey { public: include_key.then(|| pair.public()), signature: pair.sign(&m) }
-			.into()
+	fn single_sig<P>(pair: &P, who: &AccountId32, include_key: bool) -> PqMultiSignature
+	where
+		P: Pair,
+		P::Public: Into<PqPublicKey>,
+		SignatureWithKey<P::Public, P::Signature>: Into<PqMultiSignature>,
+	{
+		signing::sign(pair, who, &payload(), include_key)
 	}
 
-	new_test_ext().execute_with(|| {
+	/// A native account, an upgrade to a single key and an upgrade to a hybrid key, each signing
+	/// and charged `verify` less the sr25519 check.
+	fn accounts_work<P>(seed: impl Fn(&str) -> P, verify: Weight)
+	where
+		P: Pair,
+		P::Public: Into<PqPublicKey>,
+		P::Signature: Into<PqSignature>,
+		SignatureWithKey<P::Public, P::Signature>: Into<PqMultiSignature>,
+	{
+		let extra = verify.saturating_sub(W::verify_sr25519());
 		let read = RocksDbWeight::get().reads(1);
-		let extra = W::verify_slh_dsa_sha2_128s().saturating_sub(W::verify_sr25519());
 		assert!(extra.ref_time() > 0);
 
-		// A native account: with its key, then registered and without it.
-		let pq = slh::Pair::from_string("//Bob", None).unwrap();
-		let key = PqMultiSigner::from(pq.public());
+		let pq = seed("//Bob");
+		let key = PqMultiSigner::from(pq.public().into());
 		let native = key.clone().into_account();
 		assert!(is_pq_account_id(&native));
-		assert_eq!(check_weight(&native, slh_sig(&pq, &native, true)), Ok(extra));
-		assert_eq!(check(&native, slh_sig(&pq, &native, false)), BAD_PROOF);
+		assert_eq!(check_weight(&native, single_sig(&pq, &native, true)), Ok(extra));
+		assert_eq!(check(&native, single_sig(&pq, &native, false)), BAD_PROOF);
 		assert_ok!(System::register_account_key(RuntimeOrigin::signed(native.clone()), key));
-		assert_eq!(check_weight(&native, slh_sig(&pq, &native, false)), Ok(extra + read));
+		assert_eq!(check_weight(&native, single_sig(&pq, &native, false)), Ok(extra + read));
 
-		// A classical account upgraded to a hybrid sr25519 + SLH-DSA key.
-		let ec = sr("//Alice");
-		let pq = slh::Pair::from_string("//Alice", None).unwrap();
-		let id = classical_id(&ec);
-		let hybrid = HybridKey { ec: EcPublicKey::Sr25519(ec.public()), pq: pq.public().into() };
-		let key = PqMultiSigner::from(hybrid.clone());
+		let (ec, pq) = (sr("//Alice"), seed("//Alice"));
+		let who = classical_id(&ec);
+		let key = PqMultiSigner::from(pq.public().into());
 		assert_ok!(System::upgrade_account_key(
-			RuntimeOrigin::signed(id.clone()),
+			RuntimeOrigin::signed(who.clone()),
 			key.clone(),
-			pq.sign(&key.upgrade_message(&id)).into(),
+			signing::upgrade_proof(&pq, &key, &who),
 		));
-		let pq_half = pq.sign(&hybrid.pq_message(&hybrid.account_id(), &payload()));
-		let sig =
-			HybridSignature { ec: EcSignature::Sr25519(ec.sign(&payload())), pq: pq_half.into() };
-		assert_eq!(check_weight(&id, sig.into()), Ok(extra + read));
-		assert_eq!(check(&id, classical_sig(&ec)), BAD_PROOF);
-	});
+		assert_eq!(check(&who, classical_sig(&ec)), BAD_PROOF);
+		assert_eq!(check_weight(&who, single_sig(&pq, &who, false)), Ok(extra + read));
+		assert_eq!(check(&who, single_sig(&seed("//Charlie"), &who, false)), BAD_PROOF);
+
+		let hybrid = signing::HybridPair::new(sr("//Dave"), seed("//Dave"));
+		let who = hybrid.account_id();
+		assert_ok!(System::upgrade_account_key(
+			RuntimeOrigin::signed(who.clone()),
+			hybrid.signer(),
+			hybrid.upgrade_proof(),
+		));
+		let sig = hybrid.sign(&payload());
+		assert_eq!(check_weight(&who, sig), Ok(extra + read));
+		assert_eq!(check(&who, classical_sig(&sr("//Dave"))), BAD_PROOF);
+	}
+
+	#[test]
+	fn accounts_of_every_set() {
+		new_test_ext().execute_with(|| {
+			accounts_work(
+				|s| slh_dsa_sha2_128s::Pair::from_string(s, None).unwrap(),
+				W::verify_slh_dsa_sha2_128s(),
+			)
+		});
+		new_test_ext().execute_with(|| {
+			accounts_work(
+				|s| slh_dsa_sha2_192s::Pair::from_string(s, None).unwrap(),
+				W::verify_slh_dsa_sha2_192s(),
+			)
+		});
+		new_test_ext().execute_with(|| {
+			accounts_work(
+				|s| slh_dsa_sha2_256s::Pair::from_string(s, None).unwrap(),
+				W::verify_slh_dsa_sha2_256s(),
+			)
+		});
+	}
 }

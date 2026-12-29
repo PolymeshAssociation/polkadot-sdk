@@ -39,6 +39,7 @@
 //! seed with blake2-512.
 
 use crate::crypto::CryptoTypeId;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// Domain string of the key-generation seed ([`Seed::key_seed`]).
 pub const SEED_DOMAIN: &[u8] = b"substrate:pq-seed:";
@@ -46,21 +47,29 @@ pub const SEED_DOMAIN: &[u8] = b"substrate:pq-seed:";
 /// The length of a post-quantum key pair's [`Seed`].
 pub const SEED_LEN: usize = 64;
 
-/// The 64-byte seed of a post-quantum key pair.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The 64-byte seed of a post-quantum key pair. Wiped on drop.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Seed(pub [u8; SEED_LEN]);
 
 impl Seed {
 	/// The 32-byte key-generation seed of the scheme with crypto id `id`:
-	/// `blake2_256(SEED_DOMAIN || id || seed)`.
-	pub fn key_seed(&self, id: CryptoTypeId) -> [u8; 32] {
-		let mut data = [0u8; SEED_DOMAIN.len() + 4 + SEED_LEN];
+	/// `blake2_256(SEED_DOMAIN || id || seed)`. Wiped on drop.
+	pub fn key_seed(&self, id: CryptoTypeId) -> Zeroizing<[u8; 32]> {
+		let mut data = Zeroizing::new([0u8; SEED_DOMAIN.len() + 4 + SEED_LEN]);
 		data[..SEED_DOMAIN.len()].copy_from_slice(SEED_DOMAIN);
 		data[SEED_DOMAIN.len()..SEED_DOMAIN.len() + 4].copy_from_slice(&id.0);
 		data[SEED_DOMAIN.len() + 4..].copy_from_slice(&self.0);
-		sp_crypto_hashing::blake2_256(&data)
+		Zeroizing::new(sp_crypto_hashing::blake2_256(&data[..]))
 	}
 }
+
+impl Drop for Seed {
+	fn drop(&mut self) {
+		self.0.zeroize();
+	}
+}
+
+impl ZeroizeOnDrop for Seed {}
 
 impl Default for Seed {
 	fn default() -> Self {
@@ -132,7 +141,7 @@ mod tests {
 	#[test]
 	fn hard_junctions_use_the_whole_seed() {
 		let seed = Seed([7; SEED_LEN]);
-		let mut other = seed;
+		let mut other = seed.clone();
 		other.0[SEED_LEN - 1] ^= 1;
 		let cc = [1u8; 32];
 		assert_ne!(derive_hard_junction("T", &seed, &cc), derive_hard_junction("T", &other, &cc));
@@ -142,7 +151,15 @@ mod tests {
 
 /// Cross-implementation vectors: the Polymesh `polymesh-signatures` crate (polymesh-api) checks
 /// the same values, so both generate the same keys from the same secret.
-#[cfg(all(test, feature = "ml-dsa-65", feature = "ml-dsa-87", feature = "fn-dsa-512"))]
+#[cfg(all(
+	test,
+	feature = "ml-dsa-65",
+	feature = "ml-dsa-87",
+	feature = "fn-dsa-512",
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
+))]
 mod vectors {
 	use crate::crypto::Pair;
 
@@ -153,6 +170,9 @@ mod vectors {
 			h(&crate::ml_dsa65::Pair::from_string("//Alice", None).unwrap().public().0),
 			h(&crate::ml_dsa87::Pair::from_string("//Alice", None).unwrap().public().0),
 			h(&crate::fn_dsa512::Pair::from_string("//Alice", None).unwrap().public().0),
+			h(&crate::slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap().public().0),
+			h(&crate::slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap().public().0),
+			h(&crate::slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap().public().0),
 		];
 		assert_eq!(
 			got,
@@ -160,6 +180,9 @@ mod vectors {
 				"7498498f55adf535b36d576657f6fd81736741be420034c9c12698ec13ae4d94",
 				"e32ee812da65422c60c9c8a067a89078b01416605220c15c1dfd65ab499b67cb",
 				"caee565bf2ec32de7b81cfb8556af23d42e7ab1bd94f0aaf99b0f2048344f335",
+				"85c2710e1fbdbed03a1e6a31c3fbde929a307380e44c52d15f778a092ecfef41",
+				"e57558364bdc969278b407cb1d306bf9e2876033aeb10d27697b9d3fc4934f81",
+				"61fcab0452fce84905c04ca21405c5c692da3c21d83adb01c48410105d7328df",
 			]
 		);
 	}

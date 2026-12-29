@@ -1765,7 +1765,13 @@ mod tests {
 		);
 	}
 
-	#[cfg(all(feature = "ml-dsa-87", feature = "fn-dsa-512"))]
+	#[cfg(all(
+		feature = "ml-dsa-87",
+		feature = "fn-dsa-512",
+		feature = "slh-dsa-sha2-128s",
+		feature = "slh-dsa-sha2-192s",
+		feature = "slh-dsa-sha2-256s"
+	))]
 	#[test]
 	fn known_answers_other_schemes() {
 		use sp_core::{fn_dsa512, ml_dsa87};
@@ -1813,6 +1819,135 @@ mod tests {
 			]
 		);
 		assert!(sig.verify(&b"kat"[..], &who));
+
+		let mut got = Vec::new();
+		macro_rules! slh_kat {
+			($m:ident) => {{
+				let pair = sp_core::$m::Pair::from_string("//Alice", None).unwrap();
+				let key = PqMultiSigner::from(pair.public());
+				let who = key.clone().into_account();
+				let m = pq_signed_message(PQ_TX_DOMAIN, &who, true, &key.key_hash(), b"kat");
+				let sig = PqMultiSignature::from(SignatureWithKey {
+					public: Some(pair.public()),
+					signature: pair.sign_with_rnd(&m, b"", [0; 32]).unwrap(),
+				});
+				assert!(sig.verify(&b"kat"[..], &who));
+				got.push([hex(&who), h(&sig.encode())]);
+			}};
+		}
+		slh_kat!(slh_dsa_sha2_128s);
+		slh_kat!(slh_dsa_sha2_192s);
+		slh_kat!(slh_dsa_sha2_256s);
+		assert_eq!(
+			got,
+			[
+				[
+					"ab9f129c3c7673dc90fda57607f192179fb320216d81be785bf7a03b2f815488",
+					"73cb77d0c5b0f1936e7f2fa8e65b0d48c4319217485d2da9cce865fa46e52758",
+				],
+				[
+					"5394af0b73321fa902f4e3a6e6ee3dbd9fb320216d81be7823c95525c4fe48b2",
+					"083241d61b1d2e347154470debba62ddcc6a277d8a3bfd9a6b1ccdaa767b85a0",
+				],
+				[
+					"2f87db2e921210ca97804c1d42194a649fb320216d81be785f2ed4d4edae14db",
+					"7c5ff15da2f4b9d57bf5b51f05dd79f7c16028cb2df97193e23b5ebab4ff9008",
+				],
+			]
+		);
+	}
+
+	/// A native account, an account upgraded to `pair`'s key, and a hybrid key with `pair` as
+	/// its PQ half.
+	#[cfg(all(
+		feature = "slh-dsa-sha2-128s",
+		feature = "slh-dsa-sha2-192s",
+		feature = "slh-dsa-sha2-256s"
+	))]
+	fn slh_dsa_accounts_work<P>(pair: P)
+	where
+		P: sp_core::Pair,
+		P::Public: Into<PqPublicKey>,
+		P::Signature: Into<PqSignature>,
+		SignatureWithKey<P::Public, P::Signature>: Into<PqMultiSignature>,
+	{
+		use super::signing::*;
+		let payload = b"payload";
+		let key = PqMultiSigner::from(Into::<PqPublicKey>::into(pair.public()));
+		let native = key.clone().into_account();
+		assert!(is_pq_account_id(&native));
+		assert!(sign(&pair, &native, payload, true).verify(&payload[..], &native));
+		assert!(!sign(&pair, &native, b"other", true).verify(&payload[..], &native));
+		let without_key = sign(&pair, &native, payload, false);
+		assert!(!without_key.verify(&payload[..], &native));
+		assert!(without_key.verify_with_keys(payload, &native, |_| Some(key.clone())));
+
+		let classical = AccountId32::new([7; 32]);
+		assert!(key.can_upgrade(&classical));
+		assert!(key.verify_upgrade_proof(&classical, &upgrade_proof(&pair, &key, &classical)));
+		assert!(!key.verify_upgrade_proof(&native, &upgrade_proof(&pair, &key, &classical)));
+		assert!(sign(&pair, &classical, payload, false).verify_with_keys(
+			payload,
+			&classical,
+			|_| Some(key.clone())
+		));
+		assert!(!sign(&pair, &classical, payload, false).verify(&payload[..], &classical));
+
+		let hybrid =
+			HybridPair::new(sp_core::sr25519::Pair::from_string("//Alice", None).unwrap(), pair);
+		let id = hybrid.account_id();
+		assert!(hybrid.signer().verify_upgrade_proof(&id, &hybrid.upgrade_proof()));
+		let sig = hybrid.sign(payload);
+		assert!(sig.verify_with_keys(payload, &id, |_| Some(hybrid.signer())));
+		assert!(!sig.verify_with_keys(b"other", &id, |_| Some(hybrid.signer())));
+		assert!(!sig.verify(&payload[..], &id));
+	}
+
+	#[cfg(all(
+		feature = "slh-dsa-sha2-128s",
+		feature = "slh-dsa-sha2-192s",
+		feature = "slh-dsa-sha2-256s"
+	))]
+	#[test]
+	fn slh_dsa_accounts() {
+		use sp_core::{slh_dsa_sha2_128s, slh_dsa_sha2_192s, slh_dsa_sha2_256s};
+		slh_dsa_accounts_work(slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap());
+		slh_dsa_accounts_work(slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap());
+		slh_dsa_accounts_work(slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap());
+	}
+
+	#[cfg(all(
+		feature = "slh-dsa-sha2-128s",
+		feature = "slh-dsa-sha2-192s",
+		feature = "slh-dsa-sha2-256s"
+	))]
+	#[test]
+	fn slh_dsa_encoding_and_max_encoded_len() {
+		use super::signing::*;
+		use sp_core::{slh_dsa_sha2_128s, slh_dsa_sha2_192s, slh_dsa_sha2_256s};
+		let p128 = slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap();
+		let p192 = slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap();
+		let p256 = slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap();
+		assert_eq!(PqMultiSigner::from(p128.public()).encode()[0], 10);
+		assert_eq!(PqMultiSigner::from(p192.public()).encode()[0], 11);
+		assert_eq!(PqMultiSigner::from(p256.public()).encode()[0], 12);
+
+		let who = PqMultiSigner::from(p256.public()).into_account();
+		let encoded = sign(&p256, &who, b"x", true).encode();
+		// Variant index, `Some` and the key, then the signature.
+		assert_eq!(encoded[0], 12);
+		assert_eq!(encoded.len(), 1 + 1 + 64 + 29_792);
+		assert!(PqMultiSignature::max_encoded_len() >= encoded.len());
+		assert!(PqSignature::max_encoded_len() > 29_792);
+		let decoded = PqMultiSignature::decode(&mut &encoded[..]).unwrap();
+		assert!(decoded.verify(&b"x"[..], &who));
+		assert_eq!(decoded.pq_crypto_id(), Some(slh_dsa_sha2_256s::CRYPTO_ID));
+
+		// A signature of one set doesn't verify under a key of another.
+		let key = PqPublicKey::from(p192.public());
+		let sig = PqSignature::from(p128.sign(b"m"));
+		assert!(!key.verify(&sig, b"m"));
+		assert!(!PqPublicKey::from(p128.public()).is_degenerate());
 	}
 
 	#[test]

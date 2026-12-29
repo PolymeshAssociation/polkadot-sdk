@@ -28,10 +28,12 @@
 impl_slh_dsa!(
 	name: "SLH-DSA-SHA2-192s",
 	params: Sha2_192s,
+	fips205: slh_dsa_sha2_192s,
 	tag: SlhDsaSha2_192sTag,
 	crypto_id: b"sh3s",
 	hdkd: "SlhDsaSha2_192sHDKD",
 	keygen_domain: b"substrate:slh-dsa-sha2-192s:keygen",
+	acvp: "sha2_192s",
 	n: 24,
 	public_size: 48,
 	signature_size: 16224,

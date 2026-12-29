@@ -23,10 +23,12 @@ macro_rules! impl_slh_dsa {
 	(
 		name: $name:literal,
 		params: $params:ident,
+		fips205: $fips205:ident,
 		tag: $tag:ident,
 		crypto_id: $crypto_id:literal,
 		hdkd: $hdkd:literal,
 		keygen_domain: $keygen_domain:literal,
+		acvp: $acvp:literal,
 		n: $n:literal,
 		public_size: $public_size:literal,
 		signature_size: $signature_size:literal $(,)?
@@ -102,14 +104,14 @@ macro_rules! impl_slh_dsa {
 		/// The FIPS 205 key-generation seeds `SK.seed || SK.prf || PK.seed` (`3 * N` bytes, at
 		/// the start of the result) for the key-generation seed `key_seed`: the concatenation of
 		/// `blake2_512(keygen_domain || key_seed || i)` for `i = 0, 1` (one byte).
-		fn keygen_seeds(key_seed: &[u8; 32]) -> [u8; 128] {
-			let mut out = [0u8; 128];
-			let mut data = [0u8; $keygen_domain.len() + 32 + 1];
+		fn keygen_seeds(key_seed: &[u8; 32]) -> zeroize::Zeroizing<[u8; 128]> {
+			let mut out = zeroize::Zeroizing::new([0u8; 128]);
+			let mut data = zeroize::Zeroizing::new([0u8; $keygen_domain.len() + 32 + 1]);
 			data[..$keygen_domain.len()].copy_from_slice($keygen_domain);
 			data[$keygen_domain.len()..$keygen_domain.len() + 32].copy_from_slice(key_seed);
 			for (i, chunk) in out.chunks_mut(64).enumerate() {
 				data[$keygen_domain.len() + 32] = i as u8;
-				chunk.copy_from_slice(&sp_crypto_hashing::blake2_512(&data));
+				chunk.copy_from_slice(&sp_crypto_hashing::blake2_512(&data[..]));
 			}
 			out
 		}
@@ -123,6 +125,8 @@ macro_rules! impl_slh_dsa {
 			secret: SigningKey<Params>,
 		}
 
+		impl zeroize::ZeroizeOnDrop for Pair {}
+
 		impl TraitPair for Pair {
 			type Public = Public;
 			type Seed = Seed;
@@ -132,8 +136,11 @@ macro_rules! impl_slh_dsa {
 			/// Make a key pair from a 64-byte seed (see [`crate::pq`]), with FIPS 205
 			/// `slh_keygen_internal`.
 			fn from_seed_slice(seed_slice: &[u8]) -> Result<Pair, SecretStringError> {
-				let seed =
-					Seed(seed_slice.try_into().map_err(|_| SecretStringError::InvalidSeedLength)?);
+				let seed = Seed(
+					seed_slice
+						.try_into()
+						.map_err(|_| SecretStringError::InvalidSeedLength)?,
+				);
 				let seeds = keygen_seeds(&seed.key_seed(CRYPTO_ID));
 				let secret = SigningKey::<Params>::slh_keygen_internal(
 					&seeds[..N],
@@ -152,7 +159,7 @@ macro_rules! impl_slh_dsa {
 				path: Iter,
 				_seed: Option<Seed>,
 			) -> Result<(Pair, Option<Seed>), DeriveError> {
-				let mut acc = self.seed;
+				let mut acc = self.seed.clone();
 				for j in path {
 					match j {
 						DeriveJunction::Soft(_cc) => return Err(DeriveError::SoftKeyInPath),
@@ -187,7 +194,7 @@ macro_rules! impl_slh_dsa {
 		impl Pair {
 			/// Get the seed for this key.
 			pub fn seed(&self) -> Seed {
-				self.seed
+				self.seed.clone()
 			}
 
 			/// Sign `message` with the FIPS 205 context `ctx` (at most 255 bytes). Hedged (fresh
@@ -342,6 +349,105 @@ macro_rules! impl_slh_dsa {
 				let alice = Pair::from_string("//Alice", None).unwrap();
 				assert_ne!(alice.public(), p.public());
 				assert_eq!(alice.public(), Pair::from_string("//Alice", None).unwrap().public());
+			}
+
+			fn hex(v: &serde_json::Value) -> Vec<u8> {
+				array_bytes::hex2bytes(v.as_str().unwrap()).unwrap()
+			}
+
+			#[test]
+			fn rejects_modified_signatures_and_keys() {
+				let pair = Pair::from_seed(&seed(9));
+				let sig = pair.sign_deterministic(b"m", CONTEXT).unwrap();
+				for i in 0..32 {
+					let mut bad = sig;
+					bad.0[(i * 7919 + 13) % SIGNATURE_SERIALIZED_SIZE] ^= 1 << (i % 8);
+					assert!(!verify(&bad, b"m", &pair.public()));
+				}
+				assert!(!verify(
+					&Signature::from_raw([0xff; SIGNATURE_SERIALIZED_SIZE]),
+					b"m",
+					&pair.public()
+				));
+				for i in 0..PUBLIC_KEY_SERIALIZED_SIZE {
+					let mut bad = pair.public();
+					bad.0[i] ^= 0x80;
+					assert!(!verify(&sig, b"m", &bad));
+				}
+				assert!(Signature::try_from(&sig.0[1..]).is_err());
+				assert!(Pair::from_seed_slice(&[7u8; 32]).is_err());
+			}
+
+			/// NIST ACVP keyGen vectors, and pure sigGen vectors (deterministic and hedged).
+			#[test]
+			fn acvp_vectors() {
+				let v: serde_json::Value = serde_json::from_str(include_str!(concat!(
+					env!("CARGO_MANIFEST_DIR"),
+					"/src/slh_dsa/acvp_",
+					$acvp,
+					".json"
+				)))
+				.unwrap();
+				assert_eq!(v["parameterSet"], $name);
+				for t in v["keyGen"].as_array().unwrap() {
+					let sk = SigningKey::<Params>::slh_keygen_internal(
+						&hex(&t["skSeed"]),
+						&hex(&t["skPrf"]),
+						&hex(&t["pkSeed"]),
+					);
+					assert_eq!(&sk.to_bytes()[..], &hex(&t["sk"])[..], "tcId {}", t["tcId"]);
+					let vk: &VerifyingKey<Params> = sk.as_ref();
+					assert_eq!(&vk.to_bytes()[..], &hex(&t["pk"])[..]);
+				}
+				for t in v["sigGen"].as_array().unwrap() {
+					let sk = SigningKey::<Params>::try_from(&hex(&t["sk"])[..]).unwrap();
+					let (msg, ctx) = (hex(&t["message"]), hex(&t["context"]));
+					let rnd = t.get("additionalRandomness").map(hex);
+					let sig =
+						sk.try_sign_with_context(&msg, &ctx, rnd.as_deref()).unwrap().to_bytes();
+					assert_eq!(
+						&sp_crypto_hashing::sha2_256(&sig)[..],
+						&hex(&t["signatureSha256"])[..],
+						"tcId {}",
+						t["tcId"]
+					);
+					let vk: &VerifyingKey<Params> = sk.as_ref();
+					let public = Public::try_from(&vk.to_bytes()[..]).unwrap();
+					let sig = Signature::try_from(&sig[..]).unwrap();
+					assert!(verify_with_context(&sig, &msg, &ctx, &public));
+				}
+			}
+
+			/// RustCrypto `slh-dsa` and `fips205` agree: same key from the same seeds, same
+			/// deterministic signature, and each verifies the other's hedged signatures.
+			#[test]
+			fn matches_fips205() {
+				use fips205::{
+					traits::{KeyGen, SerDes, Signer, Verifier},
+					$fips205 as other,
+				};
+				for i in 0u8..2 {
+					let ours = Pair::from_seed(&seed(i));
+					let seeds = keygen_seeds(&seed(i).key_seed(CRYPTO_ID));
+					let part =
+						|i: usize| -> [u8; N] { seeds[i * N..(i + 1) * N].try_into().unwrap() };
+					let (pk, sk) = other::KG::keygen_from_seed(&part(0), &part(1), &part(2));
+					assert_eq!(&ours.public().0[..], &pk.clone().into_bytes()[..], "public key");
+
+					let msg = [i; 100];
+					let our_sig = ours.sign_deterministic(&msg, CONTEXT).unwrap();
+					let their_sig = sk
+						.try_sign_with_rng(&mut rand::rngs::OsRng, &msg, CONTEXT, false)
+						.unwrap();
+					assert_eq!(&our_sig.0[..], &their_sig[..], "deterministic signature");
+
+					let their_hedged = sk
+						.try_sign_with_rng(&mut rand::rngs::OsRng, &msg, CONTEXT, true)
+						.unwrap();
+					assert!(verify(&Signature::from_raw(their_hedged), &msg, &ours.public()));
+					let our_hedged = ours.sign(&msg);
+					assert!(pk.verify(&msg, &our_hedged.0, CONTEXT));
+				}
 			}
 		}
 	};

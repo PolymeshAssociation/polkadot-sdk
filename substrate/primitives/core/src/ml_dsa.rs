@@ -41,7 +41,8 @@ macro_rules! impl_ml_dsa {
 		c_tilde: $c_tilde:expr,
 		gamma1_bits: $gamma1_bits:expr,
 		gamma2_div: $gamma2_div:expr,
-		w1_bits: $w1_bits:expr $(,)?
+		w1_bits: $w1_bits:expr,
+		acvp: $acvp:literal $(,)?
 	) => {
 		use crate::{
 			crypto::{
@@ -147,12 +148,19 @@ macro_rules! impl_ml_dsa {
 		#[derive(Clone)]
 		pub struct Pair {
 			seed: Seed,
-			#[allow(dead_code)]
-			key_seed: [u8; 32],
 			public: Public,
 			#[allow(dead_code)]
 			secret: backend::$sk,
 		}
+
+		impl Drop for Pair {
+			fn drop(&mut self) {
+				use zeroize::Zeroize;
+				self.secret.as_mut_slice().zeroize();
+			}
+		}
+
+		impl zeroize::ZeroizeOnDrop for Pair {}
 
 		impl TraitPair for Pair {
 			type Public = Public;
@@ -166,13 +174,13 @@ macro_rules! impl_ml_dsa {
 				let seed =
 					Seed(seed_slice.try_into().map_err(|_| SecretStringError::InvalidSeedLength)?);
 				let key_seed = seed.key_seed(CRYPTO_ID);
-				let kp = backend::generate_key_pair(key_seed);
+				let kp = backend::generate_key_pair(*key_seed);
 				let public = Public::from_raw(*kp.verification_key.as_ref());
 				// Honest key generation practically never produces one; this catches bugs.
 				if is_degenerate(&public) {
 					return Err(SecretStringError::InvalidSeed);
 				}
-				Ok(Pair { seed, key_seed, public, secret: kp.signing_key })
+				Ok(Pair { seed, public, secret: kp.signing_key })
 			}
 
 			/// Derive a child key from a series of given junctions. Hard junctions only.
@@ -181,7 +189,7 @@ macro_rules! impl_ml_dsa {
 				path: Iter,
 				_seed: Option<Seed>,
 			) -> Result<(Pair, Option<Seed>), DeriveError> {
-				let mut acc = self.seed;
+				let mut acc = self.seed.clone();
 				for j in path {
 					match j {
 						DeriveJunction::Soft(_cc) => return Err(DeriveError::SoftKeyInPath),
@@ -215,7 +223,7 @@ macro_rules! impl_ml_dsa {
 		impl Pair {
 			/// Get the seed for this key.
 			pub fn seed(&self) -> Seed {
-				self.seed
+				self.seed.clone()
 			}
 
 			/// Sign `message` with the FIPS 204 context `ctx` (at most 255 bytes). Hedged
@@ -273,11 +281,46 @@ macro_rules! impl_ml_dsa {
 		#[cfg(test)]
 		mod tests {
 			use super::*;
+
 			use crate::crypto::DEV_PHRASE;
 			use sha3::digest::{ExtendableOutput, Update, XofReader};
 
 			fn seed(b: u8) -> Seed {
 				Seed([b; pq::SEED_LEN])
+			}
+
+			fn hex(v: &serde_json::Value) -> Vec<u8> {
+				array_bytes::hex2bytes(v.as_str().unwrap()).unwrap()
+			}
+
+			/// NIST ACVP keyGen vectors, and pure external-interface sigGen vectors
+			/// (deterministic and hedged).
+			#[test]
+			fn acvp_vectors() {
+				let v: serde_json::Value = serde_json::from_str(include_str!(concat!(
+					env!("CARGO_MANIFEST_DIR"),
+					"/src/ml_dsa/acvp_",
+					$acvp,
+					".json"
+				)))
+				.unwrap();
+				assert_eq!(v["parameterSet"], $name);
+				let sha = |b: &[u8]| sp_crypto_hashing::sha2_256(b).to_vec();
+				for t in v["keyGen"].as_array().unwrap() {
+					let kp = backend::generate_key_pair(hex(&t["seed"]).try_into().unwrap());
+					assert_eq!(sha(kp.verification_key.as_ref()), hex(&t["pkSha256"]), "tcId {}", t["tcId"]);
+					assert_eq!(sha(kp.signing_key.as_ref()), hex(&t["skSha256"]), "tcId {}", t["tcId"]);
+				}
+				for t in v["sigGen"].as_array().unwrap() {
+					let sk = backend::$sk::new(hex(&t["sk"]).try_into().unwrap());
+					let (msg, ctx) = (hex(&t["message"]), hex(&t["context"]));
+					let rnd = t.get("rnd").map_or([0; 32], |r| hex(r).try_into().unwrap());
+					let sig = backend::sign(&sk, &msg, &ctx, rnd).unwrap();
+					assert_eq!(sha(sig.as_ref()), hex(&t["signatureSha256"]), "tcId {}", t["tcId"]);
+					let public = Public::try_from(&hex(&t["pk"])[..]).unwrap();
+					let sig = Signature::try_from(&sig.as_ref()[..]).unwrap();
+					assert!(verify_with_context(&sig, &msg, &ctx, &public));
+				}
 			}
 
 			#[test]
@@ -435,7 +478,8 @@ macro_rules! impl_ml_dsa {
 				use ml_dsa::{EncodedVerifyingKey, ExpandedSigningKey, VerifyingKey};
 				for i in 0u8..4 {
 					let ours = Pair::from_seed(&seed(i));
-					let theirs = ExpandedSigningKey::<$rc>::from_seed(&ours.key_seed.into());
+					let xi = ours.seed.key_seed(CRYPTO_ID);
+					let theirs = ExpandedSigningKey::<$rc>::from_seed(&(*xi).into());
 					let their_pk = theirs.verifying_key().encode();
 					assert_eq!(&ours.public().0[..], their_pk.as_slice(), "public key");
 
