@@ -60,6 +60,15 @@ use sp_core::fn_dsa512;
 sp_keystore::fn_dsa1024_enabled! {
 use sp_core::fn_dsa1024;
 }
+sp_keystore::slh_dsa_sha2_128s_enabled! {
+use sp_core::slh_dsa_sha2_128s;
+}
+sp_keystore::slh_dsa_sha2_192s_enabled! {
+use sp_core::slh_dsa_sha2_192s;
+}
+sp_keystore::slh_dsa_sha2_256s_enabled! {
+use sp_core::slh_dsa_sha2_256s;
+}
 
 use crate::{Error, Result};
 
@@ -508,6 +517,87 @@ impl Keystore for LocalKeystore {
 			msg: &[u8],
 		) -> std::result::Result<Option<fn_dsa1024::Signature>, TraitError> {
 			self.sign::<fn_dsa1024::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::slh_dsa_sha2_128s_enabled! {
+		fn slh_dsa_sha2_128s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_128s::Public> {
+			self.public_keys::<slh_dsa_sha2_128s::Pair>(key_type)
+		}
+
+		/// Generate a new `SLH-DSA-SHA2-128s` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn slh_dsa_sha2_128s_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<slh_dsa_sha2_128s::Public, TraitError> {
+			self.generate_new::<slh_dsa_sha2_128s::Pair>(key_type, seed)
+		}
+
+		fn slh_dsa_sha2_128s_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &slh_dsa_sha2_128s::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<slh_dsa_sha2_128s::Signature>, TraitError> {
+			self.sign::<slh_dsa_sha2_128s::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::slh_dsa_sha2_192s_enabled! {
+		fn slh_dsa_sha2_192s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_192s::Public> {
+			self.public_keys::<slh_dsa_sha2_192s::Pair>(key_type)
+		}
+
+		/// Generate a new `SLH-DSA-SHA2-192s` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn slh_dsa_sha2_192s_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<slh_dsa_sha2_192s::Public, TraitError> {
+			self.generate_new::<slh_dsa_sha2_192s::Pair>(key_type, seed)
+		}
+
+		fn slh_dsa_sha2_192s_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &slh_dsa_sha2_192s::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<slh_dsa_sha2_192s::Signature>, TraitError> {
+			self.sign::<slh_dsa_sha2_192s::Pair>(key_type, public, msg)
+		}
+	}
+
+	sp_keystore::slh_dsa_sha2_256s_enabled! {
+		fn slh_dsa_sha2_256s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_256s::Public> {
+			self.public_keys::<slh_dsa_sha2_256s::Pair>(key_type)
+		}
+
+		/// Generate a new `SLH-DSA-SHA2-256s` key pair.
+		///
+		/// If `seed` is `Some`, the key is ephemeral and kept in memory. On disk, the key file is
+		/// named after a hash of the public key (see [`KeystoreInner::key_file_path`]).
+		fn slh_dsa_sha2_256s_generate_new(
+			&self,
+			key_type: KeyTypeId,
+			seed: Option<&str>,
+		) -> std::result::Result<slh_dsa_sha2_256s::Public, TraitError> {
+			self.generate_new::<slh_dsa_sha2_256s::Pair>(key_type, seed)
+		}
+
+		fn slh_dsa_sha2_256s_sign(
+			&self,
+			key_type: KeyTypeId,
+			public: &slh_dsa_sha2_256s::Public,
+			msg: &[u8],
+		) -> std::result::Result<Option<slh_dsa_sha2_256s::Signature>, TraitError> {
+			self.sign::<slh_dsa_sha2_256s::Pair>(key_type, public, msg)
 		}
 	}
 

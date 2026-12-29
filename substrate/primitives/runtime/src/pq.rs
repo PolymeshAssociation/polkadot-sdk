@@ -20,10 +20,12 @@
 //! They extend [`MultiSignature`] / [`MultiSigner`] (same encoding for the classical variants,
 //! codec indices 0-3) with one variant per enabled post-quantum scheme and 2-of-2 hybrid keys,
 //! continuing the codec indices: ML-DSA-44 4, ML-DSA-65 5, ML-DSA-87 6, FN-DSA-512 7,
-//! FN-DSA-1024 8, hybrid 9. Each scheme has its own Cargo feature (`ml-dsa-44`,
-//! `ml-dsa-65`, `ml-dsa-87`, `fn-dsa-512`, `fn-dsa-1024`); `pq-recommended` enables ML-DSA-65
-//! and ML-DSA-87, `pq-extended` all of them. A variant's codec index doesn't depend on which
-//! schemes are enabled.
+//! FN-DSA-1024 8, hybrid 9, SLH-DSA-SHA2-128s 10, SLH-DSA-SHA2-192s 11, SLH-DSA-SHA2-256s 12.
+//! Each scheme has its own Cargo feature (`ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `fn-dsa-512`,
+//! `fn-dsa-1024`, `slh-dsa-sha2-128s`, `slh-dsa-sha2-192s`, `slh-dsa-sha2-256s`);
+//! `pq-recommended` enables ML-DSA-65 and ML-DSA-87, `pq-extended` the lattice schemes and
+//! `pq-hash-based` the SLH-DSA sets. A variant's codec index doesn't depend on which schemes are
+//! enabled.
 //!
 //! # Accounts
 //!
@@ -50,7 +52,7 @@
 //! A PQ signature (single-key, or the PQ half of a hybrid) signs [`pq_signed_message`]: a domain
 //! string, the signer's account id, whether the signature includes its key, a hash of the key,
 //! then the payload. So it is bound to one account and one key, and nobody can add or strip an
-//! included key. The FIPS 204/206 context is empty, which every signer (HSMs and KMSs
+//! included key. The FIPS 204/205/206 context is empty, which every signer (HSMs and KMSs
 //! included) supports. The classical half of a hybrid signs the plain payload, so existing
 //! hardware wallets can produce it.
 
@@ -71,6 +73,12 @@ use sp_core::ml_dsa44;
 use sp_core::ml_dsa65;
 #[cfg(feature = "ml-dsa-87")]
 use sp_core::ml_dsa87;
+#[cfg(feature = "slh-dsa-sha2-128s")]
+use sp_core::slh_dsa_sha2_128s;
+#[cfg(feature = "slh-dsa-sha2-192s")]
+use sp_core::slh_dsa_sha2_192s;
+#[cfg(feature = "slh-dsa-sha2-256s")]
+use sp_core::slh_dsa_sha2_256s;
 use sp_core::{crypto::CryptoTypeId, ecdsa, ed25519, sr25519};
 
 #[cfg(feature = "serde")]
@@ -81,11 +89,15 @@ use serde::{Deserialize, Serialize};
 	feature = "ml-dsa-65",
 	feature = "ml-dsa-87",
 	feature = "fn-dsa-512",
-	feature = "fn-dsa-1024"
+	feature = "fn-dsa-1024",
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
 )))]
 compile_error!(
 	"the `pq` feature needs a scheme feature: `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, \
-	 `fn-dsa-512`, `fn-dsa-1024`, `pq-recommended` or `pq-extended`"
+	 `fn-dsa-512`, `fn-dsa-1024`, `slh-dsa-sha2-128s`, `slh-dsa-sha2-192s`, \
+	 `slh-dsa-sha2-256s`, `pq-recommended`, `pq-extended` or `pq-hash-based`"
 );
 
 /// Domain string of single-key PQ signatures ([`pq_signed_message`]).
@@ -205,6 +217,12 @@ mod verifiers {
 	pub use sp_core::ml_dsa65::verify as ml_dsa65_verify;
 	#[cfg(feature = "ml-dsa-87")]
 	pub use sp_core::ml_dsa87::verify as ml_dsa87_verify;
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	pub use sp_core::slh_dsa_sha2_128s::verify as slh_dsa_sha2_128s_verify;
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	pub use sp_core::slh_dsa_sha2_192s::verify as slh_dsa_sha2_192s_verify;
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	pub use sp_core::slh_dsa_sha2_256s::verify as slh_dsa_sha2_256s_verify;
 }
 
 /// A PQ public key (a single-key account's key, or the PQ half of a [`HybridKey`]).
@@ -243,6 +261,18 @@ pub enum PqPublicKey {
 	#[cfg(feature = "fn-dsa-1024")]
 	#[codec(index = 8)]
 	FnDsa1024(Box<fn_dsa1024::Public>),
+	/// An SLH-DSA-SHA2-128s public key.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	#[codec(index = 10)]
+	SlhDsaSha2_128s(Box<slh_dsa_sha2_128s::Public>),
+	/// An SLH-DSA-SHA2-192s public key.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	#[codec(index = 11)]
+	SlhDsaSha2_192s(Box<slh_dsa_sha2_192s::Public>),
+	/// An SLH-DSA-SHA2-256s public key.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	#[codec(index = 12)]
+	SlhDsaSha2_256s(Box<slh_dsa_sha2_256s::Public>),
 }
 
 /// A PQ signature (the PQ half of a [`HybridSignature`], or an upgrade proof).
@@ -271,6 +301,18 @@ pub enum PqSignature {
 	#[cfg(feature = "fn-dsa-1024")]
 	#[codec(index = 8)]
 	FnDsa1024(Box<fn_dsa1024::Signature>),
+	/// An SLH-DSA-SHA2-128s signature.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	#[codec(index = 10)]
+	SlhDsaSha2_128s(Box<slh_dsa_sha2_128s::Signature>),
+	/// An SLH-DSA-SHA2-192s signature.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	#[codec(index = 11)]
+	SlhDsaSha2_192s(Box<slh_dsa_sha2_192s::Signature>),
+	/// An SLH-DSA-SHA2-256s signature.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	#[codec(index = 12)]
+	SlhDsaSha2_256s(Box<slh_dsa_sha2_256s::Signature>),
 }
 
 impl PqPublicKey {
@@ -287,6 +329,12 @@ impl PqPublicKey {
 			Self::FnDsa512(_) => 7,
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(_) => 8,
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(_) => 10,
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(_) => 11,
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(_) => 12,
 		}
 	}
 
@@ -303,6 +351,12 @@ impl PqPublicKey {
 			Self::MlDsa44(k) => &k.0[..],
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(k) => &k.0[..],
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(k) => &k.0[..],
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(k) => &k.0[..],
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(k) => &k.0[..],
 		}
 	}
 
@@ -320,6 +374,12 @@ impl PqPublicKey {
 			Self::MlDsa44(k) => ml_dsa44::is_degenerate(k),
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(k) => fn_dsa1024::is_degenerate(k),
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(k) => slh_dsa_sha2_128s::is_degenerate(k),
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(k) => slh_dsa_sha2_192s::is_degenerate(k),
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(k) => slh_dsa_sha2_256s::is_degenerate(k),
 		}
 	}
 
@@ -342,6 +402,18 @@ impl PqPublicKey {
 			(Self::MlDsa44(k), PqSignature::MlDsa44(s)) => verifiers::ml_dsa44_verify(s, message, k),
 			#[cfg(feature = "fn-dsa-1024")]
 			(Self::FnDsa1024(k), PqSignature::FnDsa1024(s)) => verifiers::fn_dsa1024_verify(s, message, k),
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			(Self::SlhDsaSha2_128s(k), PqSignature::SlhDsaSha2_128s(s)) => {
+				verifiers::slh_dsa_sha2_128s_verify(s, message, k)
+			},
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			(Self::SlhDsaSha2_192s(k), PqSignature::SlhDsaSha2_192s(s)) => {
+				verifiers::slh_dsa_sha2_192s_verify(s, message, k)
+			},
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			(Self::SlhDsaSha2_256s(k), PqSignature::SlhDsaSha2_256s(s)) => {
+				verifiers::slh_dsa_sha2_256s_verify(s, message, k)
+			},
 			#[allow(unreachable_patterns)]
 			_ => false,
 		}
@@ -362,6 +434,12 @@ impl PqSignature {
 			Self::FnDsa512(_) => fn_dsa512::CRYPTO_ID,
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(_) => fn_dsa1024::CRYPTO_ID,
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(_) => slh_dsa_sha2_128s::CRYPTO_ID,
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(_) => slh_dsa_sha2_192s::CRYPTO_ID,
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(_) => slh_dsa_sha2_256s::CRYPTO_ID,
 		}
 	}
 
@@ -378,6 +456,12 @@ impl PqSignature {
 			Self::FnDsa512(_) => 7,
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(_) => 8,
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(_) => 10,
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(_) => 11,
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(_) => 12,
 		}
 	}
 }
@@ -618,6 +702,18 @@ pub enum PqMultiSigner {
 	/// A 2-of-2 hybrid key (registered for an upgraded classical account).
 	#[codec(index = 9)]
 	Hybrid(Box<HybridKey>),
+	/// An SLH-DSA-SHA2-128s public key.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	#[codec(index = 10)]
+	SlhDsaSha2_128s(Box<slh_dsa_sha2_128s::Public>),
+	/// An SLH-DSA-SHA2-192s public key.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	#[codec(index = 11)]
+	SlhDsaSha2_192s(Box<slh_dsa_sha2_192s::Public>),
+	/// An SLH-DSA-SHA2-256s public key.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	#[codec(index = 12)]
+	SlhDsaSha2_256s(Box<slh_dsa_sha2_256s::Public>),
 }
 
 impl PqMultiSigner {
@@ -634,6 +730,12 @@ impl PqMultiSigner {
 			Self::MlDsa44(k) => Some(PqPublicKey::MlDsa44(k.clone())),
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(k) => Some(PqPublicKey::FnDsa1024(k.clone())),
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(k) => Some(PqPublicKey::SlhDsaSha2_128s(k.clone())),
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(k) => Some(PqPublicKey::SlhDsaSha2_192s(k.clone())),
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(k) => Some(PqPublicKey::SlhDsaSha2_256s(k.clone())),
 			_ => None,
 		}
 	}
@@ -736,6 +838,12 @@ impl From<PqPublicKey> for PqMultiSigner {
 			PqPublicKey::MlDsa44(k) => Self::MlDsa44(k),
 			#[cfg(feature = "fn-dsa-1024")]
 			PqPublicKey::FnDsa1024(k) => Self::FnDsa1024(k),
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			PqPublicKey::SlhDsaSha2_128s(k) => Self::SlhDsaSha2_128s(k),
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			PqPublicKey::SlhDsaSha2_192s(k) => Self::SlhDsaSha2_192s(k),
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			PqPublicKey::SlhDsaSha2_256s(k) => Self::SlhDsaSha2_256s(k),
 		}
 	}
 }
@@ -837,6 +945,27 @@ impl From<fn_dsa1024::Public> for PqMultiSigner {
 	}
 }
 
+#[cfg(feature = "slh-dsa-sha2-128s")]
+impl From<slh_dsa_sha2_128s::Public> for PqMultiSigner {
+	fn from(x: slh_dsa_sha2_128s::Public) -> Self {
+		Self::SlhDsaSha2_128s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-192s")]
+impl From<slh_dsa_sha2_192s::Public> for PqMultiSigner {
+	fn from(x: slh_dsa_sha2_192s::Public) -> Self {
+		Self::SlhDsaSha2_192s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-256s")]
+impl From<slh_dsa_sha2_256s::Public> for PqMultiSigner {
+	fn from(x: slh_dsa_sha2_256s::Public) -> Self {
+		Self::SlhDsaSha2_256s(Box::new(x))
+	}
+}
+
 #[cfg(feature = "fn-dsa-1024")]
 impl From<fn_dsa1024::Public> for PqPublicKey {
 	fn from(x: fn_dsa1024::Public) -> Self {
@@ -844,10 +973,52 @@ impl From<fn_dsa1024::Public> for PqPublicKey {
 	}
 }
 
+#[cfg(feature = "slh-dsa-sha2-128s")]
+impl From<slh_dsa_sha2_128s::Public> for PqPublicKey {
+	fn from(x: slh_dsa_sha2_128s::Public) -> Self {
+		Self::SlhDsaSha2_128s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-192s")]
+impl From<slh_dsa_sha2_192s::Public> for PqPublicKey {
+	fn from(x: slh_dsa_sha2_192s::Public) -> Self {
+		Self::SlhDsaSha2_192s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-256s")]
+impl From<slh_dsa_sha2_256s::Public> for PqPublicKey {
+	fn from(x: slh_dsa_sha2_256s::Public) -> Self {
+		Self::SlhDsaSha2_256s(Box::new(x))
+	}
+}
+
 #[cfg(feature = "fn-dsa-1024")]
 impl From<fn_dsa1024::Signature> for PqSignature {
 	fn from(x: fn_dsa1024::Signature) -> Self {
 		Self::FnDsa1024(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-128s")]
+impl From<slh_dsa_sha2_128s::Signature> for PqSignature {
+	fn from(x: slh_dsa_sha2_128s::Signature) -> Self {
+		Self::SlhDsaSha2_128s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-192s")]
+impl From<slh_dsa_sha2_192s::Signature> for PqSignature {
+	fn from(x: slh_dsa_sha2_192s::Signature) -> Self {
+		Self::SlhDsaSha2_192s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-256s")]
+impl From<slh_dsa_sha2_256s::Signature> for PqSignature {
+	fn from(x: slh_dsa_sha2_256s::Signature) -> Self {
+		Self::SlhDsaSha2_256s(Box::new(x))
 	}
 }
 
@@ -892,6 +1063,18 @@ pub enum PqMultiSignature {
 	/// A 2-of-2 hybrid signature for an upgraded account.
 	#[codec(index = 9)]
 	Hybrid(Box<HybridSignature>),
+	/// An SLH-DSA-SHA2-128s signature, with or without the signer's public key.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	#[codec(index = 10)]
+	SlhDsaSha2_128s(Box<SignatureWithKey<slh_dsa_sha2_128s::Public, slh_dsa_sha2_128s::Signature>>),
+	/// An SLH-DSA-SHA2-192s signature, with or without the signer's public key.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	#[codec(index = 11)]
+	SlhDsaSha2_192s(Box<SignatureWithKey<slh_dsa_sha2_192s::Public, slh_dsa_sha2_192s::Signature>>),
+	/// An SLH-DSA-SHA2-256s signature, with or without the signer's public key.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	#[codec(index = 12)]
+	SlhDsaSha2_256s(Box<SignatureWithKey<slh_dsa_sha2_256s::Public, slh_dsa_sha2_256s::Signature>>),
 }
 
 impl PqMultiSignature {
@@ -910,6 +1093,12 @@ impl PqMultiSignature {
 			Self::FnDsa512(_) => Some(fn_dsa512::CRYPTO_ID),
 			#[cfg(feature = "fn-dsa-1024")]
 			Self::FnDsa1024(_) => Some(fn_dsa1024::CRYPTO_ID),
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(_) => Some(slh_dsa_sha2_128s::CRYPTO_ID),
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(_) => Some(slh_dsa_sha2_192s::CRYPTO_ID),
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(_) => Some(slh_dsa_sha2_256s::CRYPTO_ID),
 			Self::Hybrid(s) => Some(s.pq.crypto_id()),
 		}
 	}
@@ -941,6 +1130,21 @@ impl PqMultiSignature {
 			Self::FnDsa1024(s) => Some((
 				PqSignature::FnDsa1024(Box::new(s.signature)),
 				s.public.map(|p| PqPublicKey::FnDsa1024(Box::new(p))),
+			)),
+			#[cfg(feature = "slh-dsa-sha2-128s")]
+			Self::SlhDsaSha2_128s(s) => Some((
+				PqSignature::SlhDsaSha2_128s(Box::new(s.signature)),
+				s.public.map(|p| PqPublicKey::SlhDsaSha2_128s(Box::new(p))),
+			)),
+			#[cfg(feature = "slh-dsa-sha2-192s")]
+			Self::SlhDsaSha2_192s(s) => Some((
+				PqSignature::SlhDsaSha2_192s(Box::new(s.signature)),
+				s.public.map(|p| PqPublicKey::SlhDsaSha2_192s(Box::new(p))),
+			)),
+			#[cfg(feature = "slh-dsa-sha2-256s")]
+			Self::SlhDsaSha2_256s(s) => Some((
+				PqSignature::SlhDsaSha2_256s(Box::new(s.signature)),
+				s.public.map(|p| PqPublicKey::SlhDsaSha2_256s(Box::new(p))),
 			)),
 			_ => None,
 		}
@@ -1165,6 +1369,33 @@ impl From<SignatureWithKey<ml_dsa44::Public, ml_dsa44::Signature>> for PqMultiSi
 impl From<SignatureWithKey<fn_dsa1024::Public, fn_dsa1024::Signature>> for PqMultiSignature {
 	fn from(x: SignatureWithKey<fn_dsa1024::Public, fn_dsa1024::Signature>) -> Self {
 		Self::FnDsa1024(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-128s")]
+impl From<SignatureWithKey<slh_dsa_sha2_128s::Public, slh_dsa_sha2_128s::Signature>>
+	for PqMultiSignature
+{
+	fn from(x: SignatureWithKey<slh_dsa_sha2_128s::Public, slh_dsa_sha2_128s::Signature>) -> Self {
+		Self::SlhDsaSha2_128s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-192s")]
+impl From<SignatureWithKey<slh_dsa_sha2_192s::Public, slh_dsa_sha2_192s::Signature>>
+	for PqMultiSignature
+{
+	fn from(x: SignatureWithKey<slh_dsa_sha2_192s::Public, slh_dsa_sha2_192s::Signature>) -> Self {
+		Self::SlhDsaSha2_192s(Box::new(x))
+	}
+}
+
+#[cfg(feature = "slh-dsa-sha2-256s")]
+impl From<SignatureWithKey<slh_dsa_sha2_256s::Public, slh_dsa_sha2_256s::Signature>>
+	for PqMultiSignature
+{
+	fn from(x: SignatureWithKey<slh_dsa_sha2_256s::Public, slh_dsa_sha2_256s::Signature>) -> Self {
+		Self::SlhDsaSha2_256s(Box::new(x))
 	}
 }
 
@@ -1629,5 +1860,134 @@ mod tests {
 		assert!(hybrid.signer().verify_upgrade_proof(&id, &hybrid.upgrade_proof()));
 		assert!(hybrid.sign(payload).verify_with_keys(payload, &id, |_| Some(hybrid.signer())));
 		assert!(!hybrid.sign(payload).verify(&payload[..], &id));
+	}
+}
+
+#[cfg(all(
+	test,
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
+))]
+mod slh_dsa_tests {
+	use super::{signing::*, *};
+	use sp_core::{slh_dsa_sha2_128s, slh_dsa_sha2_192s, slh_dsa_sha2_256s, sr25519, Pair};
+
+	fn hex(bytes: impl AsRef<[u8]>) -> alloc::string::String {
+		bytes.as_ref().iter().map(|b| alloc::format!("{b:02x}")).collect()
+	}
+
+	/// A native account, an account upgraded to `pair`'s key, and a hybrid key with `pair` as its
+	/// PQ half.
+	fn accounts_work<P>(pair: P)
+	where
+		P: Pair,
+		P::Public: Into<PqPublicKey>,
+		P::Signature: Into<PqSignature>,
+		SignatureWithKey<P::Public, P::Signature>: Into<PqMultiSignature>,
+	{
+		let payload = b"payload";
+		let pq_key: PqPublicKey = pair.public().into();
+		let key = PqMultiSigner::from(pq_key);
+		let native = key.clone().into_account();
+		assert!(is_pq_account_id(&native));
+		assert!(sign(&pair, &native, payload, true).verify(&payload[..], &native));
+		assert!(!sign(&pair, &native, b"other", true).verify(&payload[..], &native));
+		let without_key = sign(&pair, &native, payload, false);
+		assert!(!without_key.verify(&payload[..], &native));
+		assert!(without_key.verify_with_keys(payload, &native, |_| Some(key.clone())));
+
+		let classical = AccountId32::new([7; 32]);
+		assert!(key.can_upgrade(&classical));
+		assert!(key.verify_upgrade_proof(&classical, &upgrade_proof(&pair, &key, &classical)));
+		assert!(!key.verify_upgrade_proof(&native, &upgrade_proof(&pair, &key, &classical)));
+		assert!(sign(&pair, &classical, payload, false).verify_with_keys(
+			payload,
+			&classical,
+			|_| Some(key.clone())
+		));
+		assert!(!sign(&pair, &classical, payload, false).verify(&payload[..], &classical));
+
+		let hybrid = HybridPair::new(sr25519::Pair::from_string("//Alice", None).unwrap(), pair);
+		let id = hybrid.account_id();
+		assert!(hybrid.signer().verify_upgrade_proof(&id, &hybrid.upgrade_proof()));
+		let sig = hybrid.sign(payload);
+		assert!(sig.verify_with_keys(payload, &id, |_| Some(hybrid.signer())));
+		assert!(!sig.verify_with_keys(b"other", &id, |_| Some(hybrid.signer())));
+		assert!(!sig.verify(&payload[..], &id));
+	}
+
+	#[test]
+	fn accounts_of_every_set() {
+		accounts_work(slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap());
+		accounts_work(slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap());
+		accounts_work(slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap());
+	}
+
+	#[test]
+	fn encoding_and_max_encoded_len() {
+		let p128 = slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap();
+		let p192 = slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap();
+		let p256 = slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap();
+		assert_eq!(PqMultiSigner::from(p128.public()).encode()[0], 10);
+		assert_eq!(PqMultiSigner::from(p192.public()).encode()[0], 11);
+		assert_eq!(PqMultiSigner::from(p256.public()).encode()[0], 12);
+
+		let who = PqMultiSigner::from(p256.public()).into_account();
+		let encoded = sign(&p256, &who, b"x", true).encode();
+		// Variant index, `Some` and the key, then the signature.
+		assert_eq!(encoded[0], 12);
+		assert_eq!(encoded.len(), 1 + 1 + 64 + 29_792);
+		assert!(PqMultiSignature::max_encoded_len() >= encoded.len());
+		assert!(PqSignature::max_encoded_len() > 29_792);
+		let decoded = PqMultiSignature::decode(&mut &encoded[..]).unwrap();
+		assert!(decoded.verify(&b"x"[..], &who));
+		assert_eq!(decoded.pq_crypto_id(), Some(slh_dsa_sha2_256s::CRYPTO_ID));
+
+		// A signature of one set doesn't verify under a key of another.
+		let key = PqPublicKey::from(p192.public());
+		let sig = PqSignature::from(p128.sign(b"m"));
+		assert!(!key.verify(&sig, b"m"));
+		assert!(!PqPublicKey::from(p128.public()).is_degenerate());
+	}
+
+	#[test]
+	fn known_answers() {
+		let h = |b: &[u8]| hex(sp_io::hashing::blake2_256(b));
+		let mut got = alloc::vec::Vec::new();
+		macro_rules! kat {
+			($m:ident) => {{
+				let pair = $m::Pair::from_string("//Alice", None).unwrap();
+				let key = PqMultiSigner::from(pair.public());
+				let who = key.clone().into_account();
+				let m = pq_signed_message(PQ_TX_DOMAIN, &who, true, &key.key_hash(), b"kat");
+				let sig = PqMultiSignature::from(SignatureWithKey {
+					public: Some(pair.public()),
+					signature: pair.sign_with_rnd(&m, b"", None).unwrap(),
+				});
+				assert!(sig.verify(&b"kat"[..], &who));
+				got.push([hex(&who), h(&sig.encode())]);
+			}};
+		}
+		kat!(slh_dsa_sha2_128s);
+		kat!(slh_dsa_sha2_192s);
+		kat!(slh_dsa_sha2_256s);
+		assert_eq!(
+			got,
+			[
+				[
+					"8c1f51cb0ddd42b2c5ea58883346776c9fb320216d81be780763363ca9aaa299",
+					"f9a7484e52a6d7b9eb26f0f592f4197932468ea6db89992d7f398f064c7ad217",
+				],
+				[
+					"67741bb3de05309ed4fb09549ecd26179fb320216d81be784289808d52d3e1a7",
+					"cc784ab20cd20902121f79ceb5103cc3d81b4769de4d4326d5967b09319677a2",
+				],
+				[
+					"d15332c185cd034600c1341145a063ba9fb320216d81be7885e409dafe236380",
+					"8599ba6d150154fe23cd54e39bf386ab23247cdfb32aa044d604dba39e1b934f",
+				],
+			]
+		);
 	}
 }

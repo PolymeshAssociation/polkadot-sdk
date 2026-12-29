@@ -117,6 +117,12 @@ use sp_core::ml_dsa44;
 use sp_core::ml_dsa65;
 #[cfg(feature = "ml-dsa-87")]
 use sp_core::ml_dsa87;
+#[cfg(feature = "slh-dsa-sha2-128s")]
+use sp_core::slh_dsa_sha2_128s;
+#[cfg(feature = "slh-dsa-sha2-192s")]
+use sp_core::slh_dsa_sha2_192s;
+#[cfg(feature = "slh-dsa-sha2-256s")]
+use sp_core::slh_dsa_sha2_256s;
 #[cfg(feature = "bls-experimental")]
 use sp_core::{bls381, ecdsa_bls381};
 
@@ -1024,6 +1030,45 @@ pub trait Crypto {
 		fn_dsa1024::verify(sig, msg, pub_key)
 	}
 
+	/// Verify an `SLH-DSA-SHA2-128s` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_verify(
+		sig: PassPointerAndRead<&slh_dsa_sha2_128s::Signature, 7856>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&slh_dsa_sha2_128s::Public, 32>,
+	) -> bool {
+		slh_dsa_sha2_128s::verify(sig, msg, pub_key)
+	}
+
+	/// Verify an `SLH-DSA-SHA2-192s` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_verify(
+		sig: PassPointerAndRead<&slh_dsa_sha2_192s::Signature, 16224>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&slh_dsa_sha2_192s::Public, 48>,
+	) -> bool {
+		slh_dsa_sha2_192s::verify(sig, msg, pub_key)
+	}
+
+	/// Verify an `SLH-DSA-SHA2-256s` post-quantum signature made with the empty context.
+	///
+	/// Returns `true` when the verification was successful. Malformed keys or signatures return
+	/// `false`.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_verify(
+		sig: PassPointerAndRead<&slh_dsa_sha2_256s::Signature, 29792>,
+		msg: PassFatPointerAndRead<&[u8]>,
+		pub_key: PassPointerAndRead<&slh_dsa_sha2_256s::Public, 64>,
+	) -> bool {
+		slh_dsa_sha2_256s::verify(sig, msg, pub_key)
+	}
+
 	/// Returns all `ML-DSA-44` public keys for the given key id from the keystore.
 	#[cfg(feature = "ml-dsa-44")]
 	fn ml_dsa44_public_keys(
@@ -1227,6 +1272,39 @@ pub trait Crypto {
 			.fn_dsa1024_public_keys(id)
 	}
 
+	/// Returns all `SLH-DSA-SHA2-128s` public keys for the given key id from the keystore.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<slh_dsa_sha2_128s::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_128s_public_keys(id)
+	}
+
+	/// Returns all `SLH-DSA-SHA2-192s` public keys for the given key id from the keystore.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<slh_dsa_sha2_192s::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_192s_public_keys(id)
+	}
+
+	/// Returns all `SLH-DSA-SHA2-256s` public keys for the given key id from the keystore.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_public_keys(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+	) -> AllocateAndReturnByCodec<Vec<slh_dsa_sha2_256s::Public>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_256s_public_keys(id)
+	}
+
 	/// Generate an `FN-DSA-1024` key for the given key type using an optional `seed` and store it
 	/// in the keystore.
 	///
@@ -1246,6 +1324,63 @@ pub trait Crypto {
 			.expect("`fn_dsa1024_generate` failed")
 	}
 
+	/// Generate an `SLH-DSA-SHA2-128s` key for the given key type using an optional `seed` and
+	/// store it in the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<slh_dsa_sha2_128s::Public, 32> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_128s_generate_new(id, seed)
+			.expect("`slh_dsa_sha2_128s_generate` failed")
+	}
+
+	/// Generate an `SLH-DSA-SHA2-192s` key for the given key type using an optional `seed` and
+	/// store it in the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<slh_dsa_sha2_192s::Public, 48> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_192s_generate_new(id, seed)
+			.expect("`slh_dsa_sha2_192s_generate` failed")
+	}
+
+	/// Generate an `SLH-DSA-SHA2-256s` key for the given key type using an optional `seed` and
+	/// store it in the keystore.
+	///
+	/// The `seed` needs to be a valid utf8.
+	///
+	/// Returns the public key.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_generate(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		seed: PassFatPointerAndDecode<Option<Vec<u8>>>,
+	) -> AllocateAndReturnPointer<slh_dsa_sha2_256s::Public, 64> {
+		let seed = seed.as_ref().map(|s| core::str::from_utf8(s).expect("Seed is valid utf8!"));
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_256s_generate_new(id, seed)
+			.expect("`slh_dsa_sha2_256s_generate` failed")
+	}
+
 	/// Sign the given `msg` (empty context) with the `FN-DSA-1024` key that corresponds to the
 	/// given public key and key type in the keystore.
 	///
@@ -1260,6 +1395,60 @@ pub trait Crypto {
 		self.extension::<KeystoreExt>()
 			.expect("No `keystore` associated for the current context!")
 			.fn_dsa1024_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Sign the given `msg` (empty context) with the `SLH-DSA-SHA2-128s` key that corresponds to
+	/// the given public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&slh_dsa_sha2_128s::Public, 32>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<slh_dsa_sha2_128s::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_128s_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Sign the given `msg` (empty context) with the `SLH-DSA-SHA2-192s` key that corresponds to
+	/// the given public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&slh_dsa_sha2_192s::Public, 48>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<slh_dsa_sha2_192s::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_192s_sign(id, pub_key, msg)
+			.ok()
+			.flatten()
+	}
+
+	/// Sign the given `msg` (empty context) with the `SLH-DSA-SHA2-256s` key that corresponds to
+	/// the given public key and key type in the keystore.
+	///
+	/// Returns the signature.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_sign(
+		&mut self,
+		id: PassPointerAndReadCopy<KeyTypeId, 4>,
+		pub_key: PassPointerAndRead<&slh_dsa_sha2_256s::Public, 64>,
+		msg: PassFatPointerAndRead<&[u8]>,
+	) -> AllocateAndReturnByCodec<Option<slh_dsa_sha2_256s::Signature>> {
+		self.extension::<KeystoreExt>()
+			.expect("No `keystore` associated for the current context!")
+			.slh_dsa_sha2_256s_sign(id, pub_key, msg)
 			.ok()
 			.flatten()
 	}
@@ -2523,6 +2712,63 @@ mod tests {
 			let mut bad = sig;
 			bad.0[0] ^= 1;
 			assert!(!crypto::fn_dsa1024_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::slh_dsa_sha2_128s_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::slh_dsa_sha2_128s_public_keys(id), vec![public]);
+			let sig = crypto::slh_dsa_sha2_128s_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::slh_dsa_sha2_128s_verify(&sig, b"msg", &public));
+			assert!(!crypto::slh_dsa_sha2_128s_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::slh_dsa_sha2_128s_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::slh_dsa_sha2_192s_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::slh_dsa_sha2_192s_public_keys(id), vec![public]);
+			let sig = crypto::slh_dsa_sha2_192s_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::slh_dsa_sha2_192s_verify(&sig, b"msg", &public));
+			assert!(!crypto::slh_dsa_sha2_192s_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::slh_dsa_sha2_192s_verify(&bad, b"msg", &public));
+		});
+	}
+
+	#[test]
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_host_functions_work() {
+		use sp_keystore::{testing::MemoryKeystore, KeystoreExt};
+		let mut ext = BasicExternalities::default();
+		ext.register_extension(KeystoreExt::new(MemoryKeystore::new()));
+		ext.execute_with(|| {
+			let id = KeyTypeId(*b"test");
+			let public = crypto::slh_dsa_sha2_256s_generate(id, Some(b"//Alice".to_vec()));
+			assert_eq!(crypto::slh_dsa_sha2_256s_public_keys(id), vec![public]);
+			let sig = crypto::slh_dsa_sha2_256s_sign(id, &public, b"msg").unwrap();
+			assert!(crypto::slh_dsa_sha2_256s_verify(&sig, b"msg", &public));
+			assert!(!crypto::slh_dsa_sha2_256s_verify(&sig, b"other", &public));
+			let mut bad = sig;
+			bad.0[0] ^= 1;
+			assert!(!crypto::slh_dsa_sha2_256s_verify(&bad, b"msg", &public));
 		});
 	}
 

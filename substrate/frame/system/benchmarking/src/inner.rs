@@ -67,6 +67,12 @@ pub(crate) mod pq {
 				PqPublicKey::FnDsa512(p) => c::fn_dsa512_sign(KEY_TYPE, p, msg).unwrap().into(),
 				#[cfg(feature = "fn-dsa-1024")]
 				PqPublicKey::FnDsa1024(p) => c::fn_dsa1024_sign(KEY_TYPE, p, msg).unwrap().into(),
+				#[cfg(feature = "slh-dsa-sha2-128s")]
+				PqPublicKey::SlhDsaSha2_128s(p) => c::slh_dsa_sha2_128s_sign(KEY_TYPE, p, msg).unwrap().into(),
+				#[cfg(feature = "slh-dsa-sha2-192s")]
+				PqPublicKey::SlhDsaSha2_192s(p) => c::slh_dsa_sha2_192s_sign(KEY_TYPE, p, msg).unwrap().into(),
+				#[cfg(feature = "slh-dsa-sha2-256s")]
+				PqPublicKey::SlhDsaSha2_256s(p) => c::slh_dsa_sha2_256s_sign(KEY_TYPE, p, msg).unwrap().into(),
 			}
 		}
 
@@ -84,13 +90,19 @@ pub(crate) mod pq {
 				b"fn51" => Some(c::fn_dsa512_generate(KEY_TYPE, None).into()),
 				#[cfg(feature = "fn-dsa-1024")]
 				b"fn1k" => Some(c::fn_dsa1024_generate(KEY_TYPE, None).into()),
+				#[cfg(feature = "slh-dsa-sha2-128s")]
+				b"s128" => Some(c::slh_dsa_sha2_128s_generate(KEY_TYPE, None).into()),
+				#[cfg(feature = "slh-dsa-sha2-192s")]
+				b"s192" => Some(c::slh_dsa_sha2_192s_generate(KEY_TYPE, None).into()),
+				#[cfg(feature = "slh-dsa-sha2-256s")]
+				b"s256" => Some(c::slh_dsa_sha2_256s_generate(KEY_TYPE, None).into()),
 				_ => None,
 			}
 		}
 
 		/// A new keystore key of the slowest enabled scheme.
 		fn slowest_key() -> PqPublicKey {
-			[*b"md87", *b"md65", *b"md44", *b"fn1k", *b"fn51"]
+			[*b"s256", *b"s192", *b"s128", *b"md87", *b"md65", *b"md44", *b"fn1k", *b"fn51"]
 				.into_iter()
 				.find_map(generate)
 				.expect("`pq` enables a scheme")
@@ -142,6 +154,18 @@ pub(crate) mod pq {
 				#[cfg(feature = "fn-dsa-1024")]
 				(PqPublicKey::FnDsa1024(k), PqSignature::FnDsa1024(s)) => {
 					verify!(fn_dsa1024, fn_dsa1024_verify, k, s)
+				},
+				#[cfg(feature = "slh-dsa-sha2-128s")]
+				(PqPublicKey::SlhDsaSha2_128s(k), PqSignature::SlhDsaSha2_128s(s)) => {
+					verify!(slh_dsa_sha2_128s, slh_dsa_sha2_128s_verify, k, s)
+				},
+				#[cfg(feature = "slh-dsa-sha2-192s")]
+				(PqPublicKey::SlhDsaSha2_192s(k), PqSignature::SlhDsaSha2_192s(s)) => {
+					verify!(slh_dsa_sha2_192s, slh_dsa_sha2_192s_verify, k, s)
+				},
+				#[cfg(feature = "slh-dsa-sha2-256s")]
+				(PqPublicKey::SlhDsaSha2_256s(k), PqSignature::SlhDsaSha2_256s(s)) => {
+					verify!(slh_dsa_sha2_256s, slh_dsa_sha2_256s_verify, k, s)
 				},
 				#[allow(unreachable_patterns)]
 				_ => false,

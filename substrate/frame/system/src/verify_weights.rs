@@ -73,6 +73,15 @@ pub trait WeightInfo {
 	/// Verifying an FN-DSA-1024 signature.
 	#[cfg(feature = "fn-dsa-1024")]
 	fn verify_fn_dsa1024() -> Weight;
+	/// Verifying an SLH-DSA-SHA2-128s signature.
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn verify_slh_dsa_sha2_128s() -> Weight;
+	/// Verifying an SLH-DSA-SHA2-192s signature.
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn verify_slh_dsa_sha2_192s() -> Weight;
+	/// Verifying an SLH-DSA-SHA2-256s signature.
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn verify_slh_dsa_sha2_256s() -> Weight;
 }
 
 /// The weights `Host` (generated as [`host`]) or, when `sp-runtime` verifies in the runtime (its
@@ -124,6 +133,18 @@ impl<Host: WeightInfo, InRuntime: WeightInfo> WeightInfo for ByVerifier<Host, In
 	fn verify_fn_dsa1024() -> Weight {
 		select!(Host, InRuntime, verify_fn_dsa1024)
 	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn verify_slh_dsa_sha2_128s() -> Weight {
+		select!(Host, InRuntime, verify_slh_dsa_sha2_128s)
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn verify_slh_dsa_sha2_192s() -> Weight {
+		select!(Host, InRuntime, verify_slh_dsa_sha2_192s)
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn verify_slh_dsa_sha2_256s() -> Weight {
+		select!(Host, InRuntime, verify_slh_dsa_sha2_256s)
+	}
 }
 
 /// The weights generated in this crate ([`host`] and [`in_runtime`], from the kitchensink
@@ -152,6 +173,18 @@ impl WeightInfo for () {
 	#[cfg(feature = "fn-dsa-1024")]
 	fn verify_fn_dsa1024() -> Weight {
 		Default::verify_fn_dsa1024()
+	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn verify_slh_dsa_sha2_128s() -> Weight {
+		Default::verify_slh_dsa_sha2_128s()
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn verify_slh_dsa_sha2_192s() -> Weight {
+		Default::verify_slh_dsa_sha2_192s()
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn verify_slh_dsa_sha2_256s() -> Weight {
+		Default::verify_slh_dsa_sha2_256s()
 	}
 }
 

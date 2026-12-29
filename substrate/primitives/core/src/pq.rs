@@ -16,9 +16,11 @@
 // limitations under the License.
 
 //! Parts shared by the post-quantum signature schemes: ML-DSA-44, ML-DSA-65 and ML-DSA-87
-//! (`ml_dsa44`, `ml_dsa65`, `ml_dsa87`), and FN-DSA-512 and FN-DSA-1024 (`fn_dsa512`,
-//! `fn_dsa1024`). Each has its own Cargo feature (`ml-dsa-44`, ...); `pq-recommended` enables
-//! ML-DSA-65 and ML-DSA-87, `pq-extended` all of them.
+//! (`ml_dsa44`, `ml_dsa65`, `ml_dsa87`), FN-DSA-512 and FN-DSA-1024 (`fn_dsa512`,
+//! `fn_dsa1024`), and SLH-DSA-SHA2-128s, -192s and -256s (`slh_dsa_sha2_128s`,
+//! `slh_dsa_sha2_192s`, `slh_dsa_sha2_256s`). Each has its own Cargo feature (`ml-dsa-44`, ...);
+//! `pq-recommended` enables ML-DSA-65 and ML-DSA-87, `pq-extended` the lattice schemes and
+//! `pq-hash-based` the SLH-DSA sets.
 //!
 //! # Seeds
 //!
@@ -29,7 +31,8 @@
 //! when a classical key from the same phrase is broken (for example by a quantum computer).
 //!
 //! Each scheme derives its 32-byte key-generation seed (FIPS 204 `ξ`) with
-//! [`Seed::key_seed`], so one seed gives independent keys for every scheme.
+//! [`Seed::key_seed`], so one seed gives independent keys for every scheme. SLH-DSA expands it
+//! to the FIPS 205 inputs `SK.seed`, `SK.prf` and `PK.seed`.
 //!
 //! # Derivation
 //!
@@ -158,6 +161,37 @@ mod vectors {
 				"7498498f55adf535b36d576657f6fd81736741be420034c9c12698ec13ae4d94",
 				"e32ee812da65422c60c9c8a067a89078b01416605220c15c1dfd65ab499b67cb",
 				"caee565bf2ec32de7b81cfb8556af23d42e7ab1bd94f0aaf99b0f2048344f335",
+			]
+		);
+	}
+}
+
+/// `//Alice` SLH-DSA public keys, pinned so other implementations can check theirs.
+#[cfg(all(
+	test,
+	feature = "slh-dsa-sha2-128s",
+	feature = "slh-dsa-sha2-192s",
+	feature = "slh-dsa-sha2-256s"
+))]
+mod slh_dsa_vectors {
+	use crate::crypto::Pair;
+
+	#[test]
+	fn dev_alice_public_keys() {
+		let h = |b: &[u8]| array_bytes::bytes2hex("", b);
+		let got = [
+			h(&crate::slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap().public().0),
+			h(&crate::slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap().public().0),
+			h(&crate::slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap().public().0),
+		];
+		assert_eq!(
+			got,
+			[
+				"eb0852a399150fe923f4088c3c9e861251dd77d8db9f10f78209479de2b630ff",
+				"4ada202342ecd04ea078ce3b810e2fe7c6f21dd9b3e571af7a4512dcfaf75ee0\
+				 e7cd408ead161e2c08ac64f7af23d45b",
+				"77cbe9d829143813c7a8f7660ee8bedc5a23865f906560f14babb05de319efb6\
+				 2af368f07913e035155edfdf2b891ba722cc046af0c0f4cf43c54ab9c6cafe87",
 			]
 		);
 	}

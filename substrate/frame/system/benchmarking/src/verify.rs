@@ -119,6 +119,39 @@ macro_rules! verify_benchmarks {
 					Ok(())
 				}
 
+				/// Verifying an SLH-DSA-SHA2-128s signature, with hashing its key.
+				#[benchmark]
+				fn verify_slh_dsa_sha2_128s() -> Result<(), BenchmarkError> {
+					let check = pq::verify(*b"s128", $in_runtime)?;
+					#[block]
+					{
+						check();
+					}
+					Ok(())
+				}
+
+				/// Verifying an SLH-DSA-SHA2-192s signature, with hashing its key.
+				#[benchmark]
+				fn verify_slh_dsa_sha2_192s() -> Result<(), BenchmarkError> {
+					let check = pq::verify(*b"s192", $in_runtime)?;
+					#[block]
+					{
+						check();
+					}
+					Ok(())
+				}
+
+				/// Verifying an SLH-DSA-SHA2-256s signature, with hashing its key.
+				#[benchmark]
+				fn verify_slh_dsa_sha2_256s() -> Result<(), BenchmarkError> {
+					let check = pq::verify(*b"s256", $in_runtime)?;
+					#[block]
+					{
+						check();
+					}
+					Ok(())
+				}
+
 				impl_benchmark_test_suite!(
 					Pallet,
 					crate::mock::new_test_ext(),

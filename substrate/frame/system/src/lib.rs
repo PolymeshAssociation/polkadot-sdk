@@ -2801,6 +2801,18 @@ fn pq_verify_weight<T: Config>(scheme: sp_core::crypto::CryptoTypeId) -> Option<
 	if scheme == sp_core::fn_dsa1024::CRYPTO_ID {
 		return Some(T::VerifyWeightInfo::verify_fn_dsa1024());
 	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	if scheme == sp_core::slh_dsa_sha2_128s::CRYPTO_ID {
+		return Some(T::VerifyWeightInfo::verify_slh_dsa_sha2_128s());
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	if scheme == sp_core::slh_dsa_sha2_192s::CRYPTO_ID {
+		return Some(T::VerifyWeightInfo::verify_slh_dsa_sha2_192s());
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	if scheme == sp_core::slh_dsa_sha2_256s::CRYPTO_ID {
+		return Some(T::VerifyWeightInfo::verify_slh_dsa_sha2_256s());
+	}
 	let _ = scheme;
 	None
 }

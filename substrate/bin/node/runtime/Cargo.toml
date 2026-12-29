@@ -36,8 +36,11 @@ polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
 
 # All post-quantum signature schemes, to benchmark their verification weights
 # (`frame_system::verify_weights`).
-frame-system = { features = ["pq-extended"], workspace = true }
-frame-system-benchmarking = { features = ["pq-extended"], optional = true, workspace = true }
+frame-system = { features = ["pq-extended", "pq-hash-based"], workspace = true }
+frame-system-benchmarking = { features = [
+	"pq-extended",
+	"pq-hash-based",
+], optional = true, workspace = true }
 primitive-types = { features = ["codec", "num-traits", "scale-info"], workspace = true }
 
 [build-dependencies]

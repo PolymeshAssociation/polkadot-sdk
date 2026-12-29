@@ -121,4 +121,28 @@ impl<T> WeightInfo for SubstrateWeight<T> {
 		// Minimum execution time: 19_357_000 picoseconds.
 		Weight::from_parts(20_930_000, 0)
 	}
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn verify_slh_dsa_sha2_128s() -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `0`
+		//  Estimated: `0`
+		// Minimum execution time: 87_000_000 picoseconds.
+		Weight::from_parts(95_000_000, 0)
+	}
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn verify_slh_dsa_sha2_192s() -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `0`
+		//  Estimated: `0`
+		// Minimum execution time: 144_000_000 picoseconds.
+		Weight::from_parts(159_000_000, 0)
+	}
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn verify_slh_dsa_sha2_256s() -> Weight {
+		// Proof Size summary in bytes:
+		//  Measured:  `0`
+		//  Estimated: `0`
+		// Minimum execution time: 207_000_000 picoseconds.
+		Weight::from_parts(227_000_000, 0)
+	}
 }

@@ -31,6 +31,12 @@ use sp_core::ml_dsa44;
 use sp_core::ml_dsa65;
 #[cfg(feature = "ml-dsa-87")]
 use sp_core::ml_dsa87;
+#[cfg(feature = "slh-dsa-sha2-128s")]
+use sp_core::slh_dsa_sha2_128s;
+#[cfg(feature = "slh-dsa-sha2-192s")]
+use sp_core::slh_dsa_sha2_192s;
+#[cfg(feature = "slh-dsa-sha2-256s")]
+use sp_core::slh_dsa_sha2_256s;
 #[cfg(feature = "bls-experimental")]
 use sp_core::{
 	bls381, ecdsa_bls381, proof_of_possession::ProofOfPossessionGenerator, KeccakHasher,
@@ -403,6 +409,21 @@ impl Keystore for MemoryKeystore {
 		self.public_keys::<fn_dsa1024::Pair>(key_type)
 	}
 
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_128s::Public> {
+		self.public_keys::<slh_dsa_sha2_128s::Pair>(key_type)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_192s::Public> {
+		self.public_keys::<slh_dsa_sha2_192s::Pair>(key_type)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_public_keys(&self, key_type: KeyTypeId) -> Vec<slh_dsa_sha2_256s::Public> {
+		self.public_keys::<slh_dsa_sha2_256s::Pair>(key_type)
+	}
+
 	#[cfg(feature = "fn-dsa-1024")]
 	fn fn_dsa1024_generate_new(
 		&self,
@@ -410,6 +431,33 @@ impl Keystore for MemoryKeystore {
 		seed: Option<&str>,
 	) -> Result<fn_dsa1024::Public, Error> {
 		self.generate_new::<fn_dsa1024::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_128s::Public, Error> {
+		self.generate_new::<slh_dsa_sha2_128s::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_192s::Public, Error> {
+		self.generate_new::<slh_dsa_sha2_192s::Pair>(key_type, seed)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_generate_new(
+		&self,
+		key_type: KeyTypeId,
+		seed: Option<&str>,
+	) -> Result<slh_dsa_sha2_256s::Public, Error> {
+		self.generate_new::<slh_dsa_sha2_256s::Pair>(key_type, seed)
 	}
 
 	#[cfg(feature = "fn-dsa-1024")]
@@ -420,6 +468,36 @@ impl Keystore for MemoryKeystore {
 		msg: &[u8],
 	) -> Result<Option<fn_dsa1024::Signature>, Error> {
 		self.sign::<fn_dsa1024::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_128s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_128s::Signature>, Error> {
+		self.sign::<slh_dsa_sha2_128s::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_192s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_192s::Signature>, Error> {
+		self.sign::<slh_dsa_sha2_192s::Pair>(key_type, public, msg)
+	}
+
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_sign(
+		&self,
+		key_type: KeyTypeId,
+		public: &slh_dsa_sha2_256s::Public,
+		msg: &[u8],
+	) -> Result<Option<slh_dsa_sha2_256s::Signature>, Error> {
+		self.sign::<slh_dsa_sha2_256s::Pair>(key_type, public, msg)
 	}
 
 	#[cfg(feature = "bls-experimental")]
@@ -668,6 +746,81 @@ mod tests {
 		let sig = <fn_dsa1024::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
 		assert!(fn_dsa1024::Pair::verify(&sig, b"msg", &public));
 		let _: CryptoTypeId = fn_dsa1024::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "slh-dsa-sha2-128s")]
+	fn slh_dsa_sha2_128s_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.slh_dsa_sha2_128s_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, slh_dsa_sha2_128s::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.slh_dsa_sha2_128s_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.slh_dsa_sha2_128s_public_keys(ED25519).len(), 2);
+		assert!(store.slh_dsa_sha2_128s_public_keys(ED25519).contains(&random));
+
+		let sig = store.slh_dsa_sha2_128s_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(slh_dsa_sha2_128s::Pair::verify(&sig, b"msg", &public));
+		assert!(store.slh_dsa_sha2_128s_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, slh_dsa_sha2_128s::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig =
+			<slh_dsa_sha2_128s::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(slh_dsa_sha2_128s::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = slh_dsa_sha2_128s::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "slh-dsa-sha2-192s")]
+	fn slh_dsa_sha2_192s_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.slh_dsa_sha2_192s_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, slh_dsa_sha2_192s::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.slh_dsa_sha2_192s_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.slh_dsa_sha2_192s_public_keys(ED25519).len(), 2);
+		assert!(store.slh_dsa_sha2_192s_public_keys(ED25519).contains(&random));
+
+		let sig = store.slh_dsa_sha2_192s_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(slh_dsa_sha2_192s::Pair::verify(&sig, b"msg", &public));
+		assert!(store.slh_dsa_sha2_192s_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, slh_dsa_sha2_192s::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig =
+			<slh_dsa_sha2_192s::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(slh_dsa_sha2_192s::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = slh_dsa_sha2_192s::CRYPTO_ID;
+	}
+
+	#[test]
+	#[cfg(feature = "slh-dsa-sha2-256s")]
+	fn slh_dsa_sha2_256s_generate_sign_verify() {
+		use sp_core::crypto::{CryptoTypeId, Pair as _};
+		let store = MemoryKeystore::new();
+		let public = store.slh_dsa_sha2_256s_generate_new(ED25519, Some("//Alice")).unwrap();
+		assert_eq!(public, slh_dsa_sha2_256s::Pair::from_string("//Alice", None).unwrap().public());
+		let random = store.slh_dsa_sha2_256s_generate_new(ED25519, None).unwrap();
+		assert_eq!(store.slh_dsa_sha2_256s_public_keys(ED25519).len(), 2);
+		assert!(store.slh_dsa_sha2_256s_public_keys(ED25519).contains(&random));
+
+		let sig = store.slh_dsa_sha2_256s_sign(ED25519, &public, b"msg").unwrap().unwrap();
+		assert!(slh_dsa_sha2_256s::Pair::verify(&sig, b"msg", &public));
+		assert!(store.slh_dsa_sha2_256s_sign(SR25519, &public, b"msg").unwrap().is_none());
+
+		let encoded = store
+			.sign_with(ED25519, slh_dsa_sha2_256s::CRYPTO_ID, public.as_ref(), b"msg")
+			.unwrap()
+			.unwrap();
+		let sig =
+			<slh_dsa_sha2_256s::Signature as codec::Decode>::decode(&mut &encoded[..]).unwrap();
+		assert!(slh_dsa_sha2_256s::Pair::verify(&sig, b"msg", &public));
+		let _: CryptoTypeId = slh_dsa_sha2_256s::CRYPTO_ID;
 	}
 
 	#[test]
