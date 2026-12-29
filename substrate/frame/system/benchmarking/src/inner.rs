@@ -67,6 +67,12 @@ pub(crate) mod pq {
 				PqPublicKey::FnDsa512(p) => c::fn_dsa512_sign(KEY_TYPE, p, msg).unwrap().into(),
 				#[cfg(feature = "fn-dsa-1024")]
 				PqPublicKey::FnDsa1024(p) => c::fn_dsa1024_sign(KEY_TYPE, p, msg).unwrap().into(),
+				#[cfg(feature = "slh-dsa-sha2-128s")]
+				PqPublicKey::SlhDsaSha2_128s(p) => c::slh_dsa_sha2_128s_sign(KEY_TYPE, p, msg).unwrap().into(),
+				#[cfg(feature = "slh-dsa-sha2-192s")]
+				PqPublicKey::SlhDsaSha2_192s(p) => c::slh_dsa_sha2_192s_sign(KEY_TYPE, p, msg).unwrap().into(),
+				#[cfg(feature = "slh-dsa-sha2-256s")]
+				PqPublicKey::SlhDsaSha2_256s(p) => c::slh_dsa_sha2_256s_sign(KEY_TYPE, p, msg).unwrap().into(),
 			}
 		}
 
@@ -84,13 +90,28 @@ pub(crate) mod pq {
 				b"fn51" => Some(c::fn_dsa512_generate(KEY_TYPE, None).into()),
 				#[cfg(feature = "fn-dsa-1024")]
 				b"fn1k" => Some(c::fn_dsa1024_generate(KEY_TYPE, None).into()),
+				#[cfg(feature = "slh-dsa-sha2-128s")]
+				b"sh1s" => Some(c::slh_dsa_sha2_128s_generate(KEY_TYPE, None).into()),
+				#[cfg(feature = "slh-dsa-sha2-192s")]
+				b"sh3s" => Some(c::slh_dsa_sha2_192s_generate(KEY_TYPE, None).into()),
+				#[cfg(feature = "slh-dsa-sha2-256s")]
+				b"sh5s" => Some(c::slh_dsa_sha2_256s_generate(KEY_TYPE, None).into()),
 				_ => None,
 			}
 		}
 
-		/// A new keystore key of the slowest enabled scheme.
+		/// A new keystore key of the slowest enabled scheme (by verification time, with host
+		/// functions or in the runtime).
 		fn slowest_key() -> PqPublicKey {
-			[*b"md87", *b"md65", *b"md44", *b"fn1k", *b"fn51"]
+			[*b"sh5s", *b"sh3s", *b"sh1s", *b"md87", *b"md65", *b"md44", *b"fn1k", *b"fn51"]
+				.into_iter()
+				.find_map(generate)
+				.expect("`pq` enables a scheme")
+		}
+
+		/// A new keystore key of the enabled scheme with the largest public key.
+		fn largest_key() -> PqPublicKey {
+			[*b"md87", *b"md65", *b"fn1k", *b"md44", *b"fn51", *b"sh5s", *b"sh3s", *b"sh1s"]
 				.into_iter()
 				.find_map(generate)
 				.expect("`pq` enables a scheme")
@@ -143,6 +164,18 @@ pub(crate) mod pq {
 				(PqPublicKey::FnDsa1024(k), PqSignature::FnDsa1024(s)) => {
 					verify!(fn_dsa1024, fn_dsa1024_verify, k, s)
 				},
+				#[cfg(feature = "slh-dsa-sha2-128s")]
+				(PqPublicKey::SlhDsaSha2_128s(k), PqSignature::SlhDsaSha2_128s(s)) => {
+					verify!(slh_dsa_sha2_128s, slh_dsa_sha2_128s_verify, k, s)
+				},
+				#[cfg(feature = "slh-dsa-sha2-192s")]
+				(PqPublicKey::SlhDsaSha2_192s(k), PqSignature::SlhDsaSha2_192s(s)) => {
+					verify!(slh_dsa_sha2_192s, slh_dsa_sha2_192s_verify, k, s)
+				},
+				#[cfg(feature = "slh-dsa-sha2-256s")]
+				(PqPublicKey::SlhDsaSha2_256s(k), PqSignature::SlhDsaSha2_256s(s)) => {
+					verify!(slh_dsa_sha2_256s, slh_dsa_sha2_256s_verify, k, s)
+				},
 				#[allow(unreachable_patterns)]
 				_ => false,
 			}
@@ -161,8 +194,8 @@ pub(crate) mod pq {
 			}))
 		}
 
-		/// Upgrading a classical account to the largest key: a hybrid key with the slowest
-		/// enabled post-quantum scheme.
+		/// Upgrading a classical account to a hybrid key with the slowest enabled post-quantum
+		/// scheme (the upgrade proof is checked).
 		pub fn upgrade_account_key<T: frame_system::Config>(
 		) -> Result<(T::AccountId, Check), BenchmarkError> {
 			let ec = sp_io::crypto::sr25519_generate(KEY_TYPE, None);
@@ -185,10 +218,10 @@ pub(crate) mod pq {
 			Ok((who, check))
 		}
 
-		/// Registering the key of a native account of the slowest enabled scheme.
+		/// Registering the largest key of a native account (registering doesn't verify).
 		pub fn register_account_key<T: frame_system::Config>(
 		) -> Result<(T::AccountId, Check), BenchmarkError> {
-			let key = PqMultiSigner::from(slowest_key());
+			let key = PqMultiSigner::from(largest_key());
 			let id = sp_runtime::traits::IdentifyAccount::into_account(key.clone());
 			let who = account::<T>(&id)?;
 			T::AccountKeyConsideration::ensure_successful(&who, Footprint::from_encodable(&key));

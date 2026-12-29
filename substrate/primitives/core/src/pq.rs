@@ -16,9 +16,10 @@
 // limitations under the License.
 
 //! Parts shared by the post-quantum signature schemes: ML-DSA-44, ML-DSA-65 and ML-DSA-87
-//! (`ml_dsa44`, `ml_dsa65`, `ml_dsa87`), and FN-DSA-512 and FN-DSA-1024 (`fn_dsa512`,
-//! `fn_dsa1024`). Each has its own Cargo feature (`ml-dsa-44`, ...); `pq-recommended` enables
-//! ML-DSA-65 and ML-DSA-87, `pq-extended` all of them.
+//! (`ml_dsa44`, `ml_dsa65`, `ml_dsa87`), FN-DSA-512 and FN-DSA-1024 (`fn_dsa512`, `fn_dsa1024`),
+//! and SLH-DSA-SHA2-128s, -192s and -256s (`slh_dsa_sha2_128s`, `slh_dsa_sha2_192s`,
+//! `slh_dsa_sha2_256s`). Each has its own Cargo feature (`ml-dsa-44`, ...); `pq-recommended`
+//! enables ML-DSA-65 and ML-DSA-87, `pq-extended` all of them.
 //!
 //! # Seeds
 //!
@@ -28,8 +29,9 @@
 //! secret keys for the same phrase. A post-quantum key generated from all 64 bytes stays secret
 //! when a classical key from the same phrase is broken (for example by a quantum computer).
 //!
-//! Each scheme derives its 32-byte key-generation seed (FIPS 204 `ξ`) with
-//! [`Seed::key_seed`], so one seed gives independent keys for every scheme.
+//! Each scheme derives its 32-byte key-generation seed (FIPS 204 `ξ`; SLH-DSA expands it into
+//! the FIPS 205 seeds) with [`Seed::key_seed`], so one seed gives independent keys for every
+//! scheme.
 //!
 //! # Derivation
 //!
