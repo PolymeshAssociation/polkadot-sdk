@@ -33,6 +33,11 @@ node-primitives = { workspace = true }
 pallet-example-mbm = { workspace = true }
 pallet-example-tasks = { workspace = true }
 polkadot-sdk = { features = ["runtime-full", "tuples-96"], workspace = true }
+
+# All post-quantum signature schemes, to benchmark their verification weights
+# (`frame_system::verify_weights`).
+frame-system = { features = ["pq-extended"], workspace = true }
+frame-system-benchmarking = { features = ["pq-extended"], optional = true, workspace = true }
 primitive-types = { features = ["codec", "num-traits", "scale-info"], workspace = true }
 
 [build-dependencies]
@@ -43,6 +48,8 @@ default = ["std"]
 with-tracing = ["polkadot-sdk/with-tracing"]
 std = [
 	"codec/std",
+	"frame-system-benchmarking?/std",
+	"frame-system/std",
 	"log/std",
 	"node-primitives/std",
 	"pallet-example-mbm/std",
@@ -56,6 +63,8 @@ std = [
 	"substrate-wasm-builder",
 ]
 runtime-benchmarks = [
+	"frame-system-benchmarking/runtime-benchmarks",
+	"frame-system/runtime-benchmarks",
 	"pallet-example-mbm/runtime-benchmarks",
 	"pallet-example-tasks/runtime-benchmarks",
 	"polkadot-sdk/runtime-benchmarks",
@@ -63,6 +72,7 @@ runtime-benchmarks = [
 	"rand_pcg",
 ]
 try-runtime = [
+	"frame-system/try-runtime",
 	"pallet-example-mbm/try-runtime",
 	"pallet-example-tasks/try-runtime",
 	"polkadot-sdk/try-runtime",

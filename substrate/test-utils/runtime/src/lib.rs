@@ -414,6 +414,7 @@ parameter_types! {
 }
 
 impl pallet_balances::Config for Runtime {
+	type Memo = [u8; 32];
 	type MaxLocks = MaxLocks;
 	type MaxReserves = MaxReserves;
 	type ReserveIdentifier = [u8; 8];

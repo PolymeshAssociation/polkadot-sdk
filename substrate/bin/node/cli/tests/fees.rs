@@ -58,6 +58,7 @@ fn fee_multiplier_increases_and_decreases_on_big_weight() {
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Bare,
 				function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: time1 }),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(charlie(), tx_ext(0, 0)),
@@ -66,6 +67,7 @@ fn fee_multiplier_increases_and_decreases_on_big_weight() {
 						pallet_root_testing::Call::fill_block { ratio: Perbill::from_percent(60) },
 					)),
 				}),
+				extra_signature_weight: Default::default(),
 			},
 		],
 		(time1 / SLOT_DURATION).into(),
@@ -81,10 +83,12 @@ fn fee_multiplier_increases_and_decreases_on_big_weight() {
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Bare,
 				function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: time2 }),
+				extra_signature_weight: Default::default(),
 			},
 			CheckedExtrinsic {
 				format: sp_runtime::generic::ExtrinsicFormat::Signed(charlie(), tx_ext(1, 0)),
 				function: RuntimeCall::System(frame_system::Call::remark { remark: vec![0; 1] }),
+				extra_signature_weight: Default::default(),
 			},
 		],
 		(time2 / SLOT_DURATION).into(),
@@ -151,6 +155,7 @@ fn transaction_fee_is_correct() {
 	let xt = sign(CheckedExtrinsic {
 		format: sp_runtime::generic::ExtrinsicFormat::Signed(alice(), tx_ext(0, tip)),
 		function: RuntimeCall::Balances(default_transfer_call()),
+		extra_signature_weight: Default::default(),
 	});
 
 	let r = executor_call(&mut t, "Core_initialize_block", &vec![].and(&from_block_number(1u32))).0;

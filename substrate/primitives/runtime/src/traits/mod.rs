@@ -125,6 +125,32 @@ pub trait Verify {
 		msg: L,
 		signer: &<Self::Signer as IdentifyAccount>::AccountId,
 	) -> bool;
+
+	/// Verify a signature with access to the keys accounts registered on chain.
+	///
+	/// `account_key` returns the SCALE-encoded key registered for an account (see
+	/// [`Lookup::account_key`]). Signature types that support such keys (post-quantum account
+	/// keys, `crate::pq`) override this; the default ignores the registry and calls
+	/// [`Self::verify`].
+	fn verify_with_account_keys<
+		L: Lazy<[u8]>,
+		F: FnOnce(&<Self::Signer as IdentifyAccount>::AccountId) -> Option<alloc::vec::Vec<u8>>,
+	>(
+		&self,
+		msg: L,
+		signer: &<Self::Signer as IdentifyAccount>::AccountId,
+		account_key: F,
+	) -> bool {
+		let _ = account_key;
+		self.verify(msg, signer)
+	}
+
+	/// Calls `f` with the crypto type of each signature check this signature needs beyond the one
+	/// classical check that the base extrinsic weight covers (for weight: see
+	/// [`Lookup::extra_verify_weight`]). The default reports none.
+	fn extra_verify_schemes(&self, f: impl FnMut(sp_core::crypto::CryptoTypeId)) {
+		let _ = f;
+	}
 }
 
 impl Verify for sp_core::ed25519::Signature {
@@ -234,6 +260,27 @@ pub trait Lookup {
 	type Target;
 	/// Attempt a lookup.
 	fn lookup(&self, s: Self::Source) -> Result<Self::Target, LookupError>;
+
+	/// The SCALE-encoded key `who` registered on chain, if any (post-quantum account keys,
+	/// `crate::pq`). Signature checking passes it to [`Verify::verify_with_account_keys`]. The
+	/// default is no registry.
+	fn account_key(&self, who: &Self::Target) -> Option<alloc::vec::Vec<u8>> {
+		let _ = who;
+		None
+	}
+
+	/// The weight of one signature check of crypto type `scheme` beyond the classical check
+	/// that the base extrinsic weight covers (see [`Verify::extra_verify_schemes`]). The default
+	/// is zero.
+	fn extra_verify_weight(&self, scheme: sp_core::crypto::CryptoTypeId) -> crate::Weight {
+		let _ = scheme;
+		crate::Weight::zero()
+	}
+
+	/// The weight of one [`Self::account_key`] read. The default is zero.
+	fn account_key_weight(&self) -> crate::Weight {
+		crate::Weight::zero()
+	}
 }
 
 /// Means of changing one type into another in a manner dependent on the source type.

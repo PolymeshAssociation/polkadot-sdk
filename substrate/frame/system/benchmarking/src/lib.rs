@@ -21,6 +21,7 @@
 
 extern crate alloc;
 pub mod extensions;
+pub mod verify;
 
 #[cfg(feature = "runtime-benchmarks")]
 pub mod inner;

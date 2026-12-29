@@ -149,6 +149,7 @@ fn test_blocks(
 	let mut block1_extrinsics = vec![CheckedExtrinsic {
 		format: ExtrinsicFormat::Bare,
 		function: RuntimeCall::Timestamp(pallet_timestamp::Call::set { now: 0 }),
+		extra_signature_weight: Default::default(),
 	}];
 	block1_extrinsics.extend((0..20).map(|i| CheckedExtrinsic {
 		format: ExtrinsicFormat::Signed(alice(), tx_ext(i, 0)),
@@ -156,6 +157,7 @@ fn test_blocks(
 			dest: bob().into(),
 			value: 1 * DOLLARS,
 		}),
+		extra_signature_weight: Default::default(),
 	}));
 	let block1 =
 		construct_block(executor, &mut test_ext.ext(), 1, GENESIS_HASH.into(), block1_extrinsics);
