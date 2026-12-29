@@ -95,6 +95,9 @@ fn module_error_outer_enum_expand_implicit() {
 			frame_system::Error::NothingAuthorized => (),
 			frame_system::Error::Unauthorized => (),
 			frame_system::Error::__Ignore(_, _) => (),
+			// Errors that only exist with some features (the post-quantum account keys' `pq`).
+			#[allow(unreachable_patterns)]
+			_ => (),
 		},
 
 		// Error declared explicitly.

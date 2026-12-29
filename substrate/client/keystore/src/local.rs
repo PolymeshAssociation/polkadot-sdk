@@ -805,7 +805,7 @@ impl KeystoreInner {
 			let key = array_bytes::bytes2hex("", public);
 			buf.push(key_type + key.as_str());
 		} else {
-			let hash = array_bytes::bytes2hex("", sp_core::hashing::blake2_256(public));
+			let hash = array_bytes::bytes2hex("", sp_crypto_hashing::blake2_256(public));
 			buf.push(key_type + hash.as_str() + HASHED_SUFFIX);
 		}
 		Some(buf)

@@ -696,8 +696,9 @@ where
 					extra_signature_weight,
 				}
 			},
-			Preamble::General(tx_ext) =>
-				CheckedExtrinsic::new(ExtrinsicFormat::General(tx_ext), self.function),
+			Preamble::General(tx_ext) => {
+				CheckedExtrinsic::new(ExtrinsicFormat::General(tx_ext), self.function)
+			},
 			Preamble::Bare(_) => CheckedExtrinsic::new(ExtrinsicFormat::Bare, self.function),
 		})
 	}
@@ -712,8 +713,9 @@ where
 				let signed = lookup.lookup(signed)?;
 				CheckedExtrinsic::new(ExtrinsicFormat::Signed(signed, tx_ext), self.function)
 			},
-			Preamble::General(tx_ext) =>
-				CheckedExtrinsic::new(ExtrinsicFormat::General(tx_ext), self.function),
+			Preamble::General(tx_ext) => {
+				CheckedExtrinsic::new(ExtrinsicFormat::General(tx_ext), self.function)
+			},
 			Preamble::Bare(_) => CheckedExtrinsic::new(ExtrinsicFormat::Bare, self.function),
 		})
 	}
@@ -1420,10 +1422,10 @@ mod tests {
 		assert!(!ux.is_inherent());
 		assert_eq!(
 			<Ex as Checkable<TestContext>>::check(ux, &Default::default()),
-			Ok(CEx {
-				format: ExtrinsicFormat::Signed(TEST_ACCOUNT, DummyExtension),
-				function: Call::Raw(large_call_data).into(),
-			}),
+			Ok(CEx::new(
+				ExtrinsicFormat::Signed(TEST_ACCOUNT, DummyExtension),
+				Call::Raw(large_call_data).into(),
+			)),
 		);
 	}
 
