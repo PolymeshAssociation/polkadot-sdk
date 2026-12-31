@@ -13125,6 +13125,8 @@ dependencies = [
 name = "pallet-grandpa-pq"
 version = "0.1.0"
 dependencies = [
+ "finality-grandpa",
+ "frame-benchmarking",
  "frame-support",
  "frame-system",
  "log",
@@ -13137,6 +13139,7 @@ dependencies = [
  "sp-consensus-grandpa",
  "sp-core 40.0.0",
  "sp-io 45.0.0",
+ "sp-keystore 0.46.0",
  "sp-runtime 46.0.0",
  "sp-session",
  "sp-staking",
@@ -13679,6 +13682,7 @@ dependencies = [
  "frame-benchmarking",
  "frame-support",
  "frame-system",
+ "log",
  "pallet-session",
  "parity-scale-codec",
  "scale-info",

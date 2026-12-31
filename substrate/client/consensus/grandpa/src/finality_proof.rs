@@ -35,14 +35,18 @@
 //! Finality proof provider can choose how to provide finality proof on its own. The incomplete
 //! finality proof (that finalizes some block C that is ancestor of the B and descendant
 //! of the U) could be returned.
+//!
+//! The encoded proof is followed by the `FRNQ` justification of block F when F has one, which
+//! [`decode_finality_proof_with_pq`] reads and [`sp_consensus_grandpa::pq::verify_justification`]
+//! checks. A decoder that reads the proof alone ignores it.
 
 use log::{trace, warn};
 use std::sync::Arc;
 
-use codec::{Decode, Encode};
+use codec::{Decode, DecodeAll, Encode};
 use sc_client_api::backend::Backend;
 use sp_blockchain::{Backend as BlockchainBackend, HeaderBackend};
-use sp_consensus_grandpa::GRANDPA_ENGINE_ID;
+use sp_consensus_grandpa::{pq, GRANDPA_ENGINE_ID};
 use sp_runtime::{
 	generic::BlockId,
 	traits::{Block as BlockT, Header as HeaderT, NumberFor, One},
@@ -50,6 +54,7 @@ use sp_runtime::{
 
 use crate::{
 	authorities::{AuthoritySetChangeId, AuthoritySetChanges},
+	aux_schema::latest_pq_justified,
 	best_justification,
 	justification::GrandpaJustification,
 	SharedAuthoritySet, LOG_TARGET,
@@ -105,7 +110,15 @@ where
 		&self,
 		block: NumberFor<Block>,
 	) -> Result<Option<Vec<u8>>, FinalityProofError> {
-		Ok(self.prove_finality_proof(block, true)?.map(|proof| proof.encode()))
+		let Some((proof, pq_justification)) = self.prove_finality_proof_with_pq(block, true)?
+		else {
+			return Ok(None);
+		};
+		let mut encoded = proof.encode();
+		if let Some(pq_justification) = pq_justification {
+			pq_justification.encode_to(&mut encoded);
+		}
+		Ok(Some(encoded))
 	}
 
 	/// Prove finality for the given block number by returning a Justification for the last block of
@@ -118,17 +131,38 @@ where
 		block: NumberFor<Block>,
 		collect_unknown_headers: bool,
 	) -> Result<Option<FinalityProof<Block::Header>>, FinalityProofError> {
-		let authority_set_changes = if let Some(changes) = self
-			.shared_authority_set
-			.as_ref()
-			.map(SharedAuthoritySet::authority_set_changes)
-		{
-			changes
-		} else {
+		Ok(self
+			.prove_finality_proof_with_pq(block, collect_unknown_headers)?
+			.map(|(proof, _)| proof))
+	}
+
+	/// [`Self::prove_finality_proof`], with the post-quantum justification of the proven block if
+	/// it has one.
+	pub fn prove_finality_proof_with_pq(
+		&self,
+		block: NumberFor<Block>,
+		collect_unknown_headers: bool,
+	) -> Result<
+		Option<(FinalityProof<Block::Header>, Option<pq::PqJustification>)>,
+		FinalityProofError,
+	> {
+		let Some(shared_authority_set) = self.shared_authority_set.as_ref() else {
 			return Ok(None);
 		};
+		let authority_set_changes = shared_authority_set.authority_set_changes();
+		let pq_required = shared_authority_set
+			.inner()
+			.pq
+			.as_ref()
+			.is_some_and(|pq| pq.phase == pq::PqPhase::Required);
 
-		prove_finality(&*self.backend, authority_set_changes, block, collect_unknown_headers)
+		prove_finality_with_pq(
+			&*self.backend,
+			authority_set_changes,
+			block,
+			collect_unknown_headers,
+			pq_required,
+		)
 	}
 }
 
@@ -160,18 +194,57 @@ pub enum FinalityProofError {
 	Client(#[from] sp_blockchain::Error),
 }
 
+/// A finality proof encoded by [`FinalityProofProvider::prove_finality`], and the post-quantum
+/// justification that follows it, if any.
+pub fn decode_finality_proof_with_pq<Header: HeaderT>(
+	mut encoded: &[u8],
+) -> Result<(FinalityProof<Header>, Option<pq::PqJustification>), codec::Error> {
+	let proof = FinalityProof::decode(&mut encoded)?;
+	let pq_justification = if encoded.is_empty() {
+		None
+	} else {
+		Some(pq::PqJustification::decode_all(&mut encoded)?)
+	};
+	Ok((proof, pq_justification))
+}
+
 /// Prove finality for the given block number by returning a justification for the last block of
 /// the authority set of which the given block is part of, or a justification for the latest
 /// finalized block if the given block is part of the current authority set.
 ///
 /// If `collect_unknown_headers` is true, the finality proof will include all headers from the
 /// requested block until the block the justification refers to.
+#[cfg(test)]
 fn prove_finality<Block, B>(
 	backend: &B,
 	authority_set_changes: AuthoritySetChanges<NumberFor<Block>>,
 	block: NumberFor<Block>,
 	collect_unknown_headers: bool,
 ) -> Result<Option<FinalityProof<Block::Header>>, FinalityProofError>
+where
+	Block: BlockT,
+	B: Backend<Block>,
+{
+	Ok(prove_finality_with_pq(
+		backend,
+		authority_set_changes,
+		block,
+		collect_unknown_headers,
+		false,
+	)?
+	.map(|(proof, _)| proof))
+}
+
+/// [`prove_finality`], with the `FRNQ` justification of the proven block if it has one. With
+/// `pq_required`, a block of the current set is proven by the latest block stored with a `FRNQ`
+/// justification at or above it, if there is one.
+fn prove_finality_with_pq<Block, B>(
+	backend: &B,
+	authority_set_changes: AuthoritySetChanges<NumberFor<Block>>,
+	block: NumberFor<Block>,
+	collect_unknown_headers: bool,
+	pq_required: bool,
+) -> Result<Option<(FinalityProof<Block::Header>, Option<pq::PqJustification>)>, FinalityProofError>
 where
 	Block: BlockT,
 	B: Backend<Block>,
@@ -188,52 +261,76 @@ where
 		return Err(FinalityProofError::BlockNotYetFinalized);
 	}
 
-	let (justification, just_block) = match authority_set_changes.get_set_id(block) {
-		AuthoritySetChangeId::Latest => {
-			if let Some(justification) = best_justification(backend)?
-				.map(|j: GrandpaJustification<Block>| (j.encode(), j.target().0))
-			{
-				justification
-			} else {
-				trace!(
+	// `FRNK` and `FRNQ` of the block `hash`.
+	let stored = |hash| -> Result<_, FinalityProofError> {
+		let justifications = backend.blockchain().justifications(hash)?;
+		let pq_justification = justifications
+			.as_ref()
+			.and_then(|justifications| justifications.get(pq::ENGINE_ID))
+			.and_then(|encoded| pq::PqJustification::decode_all(&mut &encoded[..]).ok());
+		Ok((
+			justifications
+				.and_then(|justifications| justifications.into_justification(GRANDPA_ENGINE_ID)),
+			pq_justification,
+		))
+	};
+	let latest_pq = if pq_required {
+		latest_pq_justified::<_, Block>(backend)?
+			.filter(|(number, hash)| {
+				*number >= block && backend.blockchain().hash(*number).ok().flatten() == Some(*hash)
+			})
+			.map(|(number, hash)| Ok::<_, FinalityProofError>((number, stored(hash)?)))
+			.transpose()?
+	} else {
+		None
+	};
+
+	let (justification, just_block, pq_justification) =
+		match authority_set_changes.get_set_id(block) {
+			AuthoritySetChangeId::Latest => {
+				if let Some((number, (Some(justification), Some(pq_justification)))) = latest_pq {
+					(justification, number, Some(pq_justification))
+				} else if let Some((justification, number)) = best_justification(backend)?
+					.map(|j: GrandpaJustification<Block>| (j.encode(), j.target().0))
+				{
+					(justification, number, None)
+				} else {
+					trace!(
+						target: LOG_TARGET,
+						"No justification found for the latest finalized block. \
+						Returning empty proof.",
+					);
+					return Ok(None);
+				}
+			},
+			AuthoritySetChangeId::Set(_, last_block_for_set) => {
+				let last_block_for_set_id = backend
+					.blockchain()
+					.expect_block_hash_from_id(&BlockId::Number(last_block_for_set))?;
+				let (justification, pq_justification) = stored(last_block_for_set_id)?;
+				let justification = if let Some(grandpa_justification) = justification {
+					grandpa_justification
+				} else {
+					trace!(
+						target: LOG_TARGET,
+						"No justification found when making finality proof for {}. \
+						Returning empty proof.",
+						block,
+					);
+					return Ok(None);
+				};
+				(justification, last_block_for_set, pq_justification)
+			},
+			AuthoritySetChangeId::Unknown => {
+				warn!(
 					target: LOG_TARGET,
-					"No justification found for the latest finalized block. \
-					Returning empty proof.",
-				);
-				return Ok(None);
-			}
-		},
-		AuthoritySetChangeId::Set(_, last_block_for_set) => {
-			let last_block_for_set_id = backend
-				.blockchain()
-				.expect_block_hash_from_id(&BlockId::Number(last_block_for_set))?;
-			let justification = if let Some(grandpa_justification) = backend
-				.blockchain()
-				.justifications(last_block_for_set_id)?
-				.and_then(|justifications| justifications.into_justification(GRANDPA_ENGINE_ID))
-			{
-				grandpa_justification
-			} else {
-				trace!(
-					target: LOG_TARGET,
-					"No justification found when making finality proof for {}. \
-					Returning empty proof.",
+					"AuthoritySetChanges does not cover the requested block #{} due to missing data. \
+					 You need to resync to populate AuthoritySetChanges properly.",
 					block,
 				);
-				return Ok(None);
-			};
-			(justification, last_block_for_set)
-		},
-		AuthoritySetChangeId::Unknown => {
-			warn!(
-				target: LOG_TARGET,
-				"AuthoritySetChanges does not cover the requested block #{} due to missing data. \
-				 You need to resync to populate AuthoritySetChanges properly.",
-				block,
-			);
-			return Err(FinalityProofError::BlockNotInAuthoritySetChanges);
-		},
-	};
+				return Err(FinalityProofError::BlockNotInAuthoritySetChanges);
+			},
+		};
 
 	let mut headers = Vec::new();
 	if collect_unknown_headers {
@@ -249,11 +346,12 @@ where
 		}
 	};
 
-	Ok(Some(FinalityProof {
+	let proof = FinalityProof {
 		block: backend.blockchain().expect_block_hash_from_id(&BlockId::Number(just_block))?,
 		justification,
 		unknown_headers: headers,
-	}))
+	};
+	Ok(Some((proof, pq_justification)))
 }
 
 #[cfg(test)]
@@ -552,6 +650,88 @@ mod tests {
 				justification: grandpa_just8.encode(),
 				unknown_headers: vec![],
 			},
+		);
+	}
+
+	#[test]
+	fn finality_proof_carries_pq_justification() {
+		use sp_core::Pair;
+		let (client, backend, blocks) = test_blockchain(10, &[4, 5]);
+		let alice = Ed25519Keyring::Alice;
+		let alice_pq = pq::AuthorityPair::from_string(&alice.to_seed(), None).unwrap();
+		// Set 1 ends at #8; #10 is in set 2, the latest.
+		let mut changes = AuthoritySetChanges::empty();
+		changes.append(0, 5);
+		changes.append(1, 8);
+		let justify = |block: &Block, set_id: SetId| {
+			let round = 8;
+			let commit = create_commit(block.clone(), round, set_id, &[alice]);
+			let precommit =
+				finality_grandpa::Message::Precommit(commit.precommits[0].precommit.clone());
+			let justification = GrandpaJustification::from_commit(&client, round, commit).unwrap();
+			let pq_justification = pq::PqJustification {
+				signatures: vec![alice_pq.sign(&pq::signing_payload(round, set_id, &precommit))],
+			};
+			client.finalize_block(block.hash(), Some((ID, justification.encode()))).unwrap();
+			sc_client_api::Backend::append_justification(
+				&*backend,
+				block.hash(),
+				(pq::ENGINE_ID, pq_justification.encode()),
+			)
+			.unwrap();
+			(justification, pq_justification)
+		};
+		let (just8, pq8) = justify(&blocks[7], 1);
+		let (just10, pq10) = justify(&blocks[9], 2);
+		store_best_justification(&client, &just10);
+		client
+			.lock_import_and_run(|import_op| {
+				crate::aux_schema::update_latest_pq_justified::<Block, _, _>(
+					10,
+					blocks[9].hash(),
+					|insert| apply_aux(import_op, insert, &[]),
+				)
+			})
+			.unwrap();
+
+		// A block of set 1 is proven by #8, with its `FRNQ`.
+		let (proof, pq_justification) =
+			prove_finality_with_pq(&*backend, changes.clone(), 6, false, false)
+				.unwrap()
+				.unwrap();
+		assert_eq!(proof.block, blocks[7].hash());
+		assert_eq!(pq_justification.as_ref(), Some(&pq8));
+		assert!(pq::verify_justification_for_set(
+			1,
+			&[(alice.public().into(), 1)],
+			&[alice_pq.public()],
+			&just8.justification,
+			&pq8,
+		));
+
+		// A block of the latest set: from the latest PQ-justified block when the set requires it,
+		// else from the best justification alone.
+		let (proof, pq_justification) =
+			prove_finality_with_pq(&*backend, changes.clone(), 9, false, true)
+				.unwrap()
+				.unwrap();
+		assert_eq!(proof.block, blocks[9].hash());
+		assert_eq!(pq_justification, Some(pq10));
+		let (_, pq_justification) =
+			prove_finality_with_pq(&*backend, changes, 9, false, false).unwrap().unwrap();
+		assert_eq!(pq_justification, None);
+
+		// The trailing `FRNQ` decodes, and a decoder of the proof alone ignores it.
+		let mut encoded = proof.encode();
+		pq8.encode_to(&mut encoded);
+		assert_eq!(
+			decode_finality_proof_with_pq::<Header>(&encoded).unwrap(),
+			(proof.clone(), Some(pq8))
+		);
+		assert_eq!(FinalityProof::decode(&mut &encoded[..]).unwrap(), proof);
+		assert_eq!(
+			decode_finality_proof_with_pq::<Header>(&proof.encode()).unwrap(),
+			(proof, None)
 		);
 	}
 

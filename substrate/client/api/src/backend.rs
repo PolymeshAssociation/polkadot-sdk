@@ -247,6 +247,15 @@ pub trait BlockImportOperation<Block: BlockT> {
 		justification: Option<Justification>,
 	) -> sp_blockchain::Result<()>;
 
+	/// Append `justification` to the justifications of block `hash`, which this operation marks
+	/// finalized. The commit fails if this operation does not finalize `hash`, or if `hash` gets
+	/// two justifications of one engine.
+	fn append_justification(
+		&mut self,
+		hash: Block::Hash,
+		justification: Justification,
+	) -> sp_blockchain::Result<()>;
+
 	/// Mark a block as new head. If both block import and set head are specified, set head
 	/// overrides block import's best block rule.
 	fn mark_head(&mut self, hash: Block::Hash) -> sp_blockchain::Result<()>;
@@ -305,14 +314,6 @@ pub trait Finalizer<Block: BlockT, B: Backend<Block>> {
 		block: Block::Hash,
 		justification: Option<Justification>,
 		notify: bool,
-	) -> sp_blockchain::Result<()>;
-
-	/// Append `justification` to the justifications of finalized block `block`. Fails if `block`
-	/// has one of the same engine.
-	fn append_justification(
-		&self,
-		block: Block::Hash,
-		justification: Justification,
 	) -> sp_blockchain::Result<()>;
 }
 

@@ -16,6 +16,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+use finality_grandpa::voter_set::VoterSet;
 use std::{collections::HashMap, marker::PhantomData, sync::Arc};
 
 use codec::{Decode, DecodeAll};
@@ -50,6 +51,15 @@ use crate::{
 	AuthoritySetChanges, ClientForGrandpa, CommandOrError, Error, NewAuthoritySet, VoterCommand,
 	LOG_TARGET,
 };
+
+/// The last block of the set `change`, signalled in block `number`, ends. `median_last_finalized`
+/// for a forced change.
+fn set_end<H, N: Clone>(change: &PendingChange<H, N>, number: N) -> N {
+	match change.delay_kind {
+		DelayKind::Best { ref median_last_finalized } => median_last_finalized.clone(),
+		DelayKind::Finalized => number,
+	}
+}
 
 /// A block-import handler for GRANDPA.
 ///
@@ -311,6 +321,28 @@ where
 			delay_kind: DelayKind::Finalized,
 			pq: pq(),
 		})
+	}
+
+	/// Records the set change of `header`, a block warp sync imported, as gap sync re-imports it.
+	/// A change already recorded is left alone.
+	fn note_gap_synced_change(
+		&self,
+		header: &Block::Header,
+		hash: Block::Hash,
+	) -> Result<(), ConsensusError> {
+		let Some(change) = self.check_new_change(header, hash) else { return Ok(()) };
+		let mut authority_set = self.authority_set.inner_locked();
+		if authority_set
+			.authority_set_changes
+			.insert(set_end(&change, *header.number()))
+			.is_err()
+		{
+			return Ok(());
+		}
+		crate::aux_schema::update_authority_set::<Block, _, _>(&authority_set, None, |insert| {
+			self.inner.insert_aux(insert, [])
+		})
+		.map_err(|e| ConsensusError::ClientImport(e.to_string()))
 	}
 
 	fn make_authorities_changes(
@@ -600,6 +632,10 @@ where
 			Ok(BlockStatus::InChain) => {
 				// Strip justifications when re-importing an existing block.
 				let _justifications = block.justifications.take();
+				// Gap sync re-imports the blocks warp sync imported, whose set changes it records.
+				if block.origin == BlockOrigin::GapSync {
+					self.note_gap_synced_change(&block.header, hash)?;
+				}
 				return (&*self.inner).import_block(block).await;
 			},
 			Ok(BlockStatus::Unknown) => {},
@@ -614,19 +650,21 @@ where
 			// Importing an old block. Just save justifications and authority set changes
 			let mut pending_changes = None;
 
-			if self.check_new_change(&block.header, hash).is_some() {
-				if block.justifications.is_none() {
+			if let Some(change) = self.check_new_change(&block.header, hash) {
+				// A forced change has no justification.
+				if change.delay_kind == DelayKind::Finalized && block.justifications.is_none() {
 					return Err(ConsensusError::ClientImport(
 						"Justification required when importing \
 							an old block with authority set change."
 							.into(),
 					));
 				}
+				let last_block = set_end(&change, number);
 				let mut authority_set = self.authority_set.inner_locked();
 				let old_set = authority_set.clone();
 				authority_set
 					.authority_set_changes
-					.insert(number)
+					.insert(last_block)
 					.map_err(|e| ConsensusError::ClientImport(e.to_string()))?;
 
 				crate::aux_schema::update_authority_set::<Block, _, _>(
@@ -673,8 +711,10 @@ where
 
 		let pending_changes = self.make_authorities_changes(&mut block, hash, initial_sync)?;
 
-		// we don't want to finalize on `inner.import_block`
-		let mut justifications = block.justifications.take();
+		// we don't want to finalize on `inner.import_block`. Warp sync checked the
+		// justifications of its blocks, which are stored with them.
+		let mut justifications =
+			if block.origin == BlockOrigin::WarpSync { None } else { block.justifications.take() };
 		let import_result = (&*self.inner).import_block(block).await;
 
 		let mut imported_aux = {
@@ -890,11 +930,20 @@ where
 			return Ok(());
 		}
 
+		// One read of the set for the classical and post-quantum checks.
+		let (set_id, authorities, voters) = {
+			let set = self.authority_set.inner();
+			let voters = PqVoters::new(set.set_id, &set.current_authorities, set.pq.as_ref());
+			(set.set_id, set.current_authorities.clone(), voters)
+		};
+		let Some(voter_set) = VoterSet::new(authorities) else {
+			return Err(ConsensusError::ClientImport("Invalid authority list".into()));
+		};
 		let justification = GrandpaJustification::decode_and_verify_finalizes(
 			&justification.1,
 			(hash, number),
-			self.authority_set.set_id(),
-			&self.authority_set.current_authorities(),
+			set_id,
+			&voter_set,
 		);
 
 		let justification = match justification {
@@ -909,7 +958,8 @@ where
 			Ok(justification) => justification,
 		};
 
-		let pq_justification = self.check_pq_justification(&justification, pq_justification)?;
+		let pq_justification =
+			self.check_pq_justification(voters, &justification, pq_justification)?;
 
 		let result = environment::finalize_block(
 			self.inner.clone(),
@@ -950,8 +1000,11 @@ where
 				})
 			},
 			Ok(_) => {
+				// The voter finalized the block, and enacted its change, during this import.
+				let finalized = number <= self.inner.info().finalized_number &&
+					self.inner.hash(number).ok().flatten() == Some(hash);
 				assert!(
-					!enacts_change,
+					!enacts_change || finalized,
 					"returns Ok when no authority set change should be enacted; qed;"
 				);
 			},
@@ -960,18 +1013,15 @@ where
 		Ok(())
 	}
 
-	/// The post-quantum justification of `justification`, for the current set. `None` for a set
-	/// in phase `Off`, or in `Shadow` without a valid one. Under `Required` a missing one is
+	/// The post-quantum justification of `justification`, for `voters`. `None` for a set in
+	/// phase `Off`, or in `Shadow` without a valid one. Under `Required` a missing one is
 	/// `OutdatedJustification`, so the justification is asked of another peer.
 	fn check_pq_justification(
 		&self,
+		voters: Option<Arc<PqVoters>>,
 		justification: &GrandpaJustification<Block>,
 		pq_justification: Option<EncodedJustification>,
 	) -> Result<Option<pq::PqJustification>, ConsensusError> {
-		let voters = {
-			let set = self.authority_set.inner();
-			PqVoters::new(set.set_id, &set.current_authorities, set.pq.as_ref())
-		};
 		let Some(voters) = voters else { return Ok(None) };
 		let decoded =
 			pq_justification.map(|encoded| pq::PqJustification::decode_all(&mut &encoded[..]).ok());
@@ -981,6 +1031,8 @@ where
 			{
 				Ok(Some(pq_justification))
 			},
+			// An invalid one is bad data from its sender and fails the import. A missing one may
+			// be a peer that never stored it, so another peer is asked (below).
 			Some(_) if voters.required() => {
 				Err(ConsensusError::ClientImport("Invalid post-quantum justification".into()))
 			},

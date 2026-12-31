@@ -152,17 +152,12 @@ pub(crate) fn verify_justification<Block: BlockT>(
 	justification: &GrandpaJustification<Block>,
 	pq_justification: &pq::PqJustification,
 ) -> bool {
-	let justification = &justification.justification;
-	let precommits = &justification.commit.precommits;
-	precommits.len() == pq_justification.signatures.len() &&
-		precommits.iter().zip(&pq_justification.signatures).all(|(signed, signature)| {
-			voters.verify(
-				justification.round,
-				&signed.id,
-				&finality_grandpa::Message::Precommit(signed.precommit.clone()),
-				signature,
-			)
-		})
+	pq::verify_justification(
+		voters.set_id,
+		|id| voters.index_of(id).and_then(|index| voters.key(index)),
+		&justification.justification,
+		pq_justification,
+	)
 }
 
 /// A `/grandpa-pq/1` message.
@@ -275,7 +270,8 @@ struct Classical<Block: BlockT> {
 	held: Option<SignedMessage<Block::Header>>,
 }
 
-/// The votes of one voter and stage in a round, at most two of each kind.
+/// The votes of one voter and stage in a round, at most two of each kind. Two votes with different
+/// messages are an equivocation, and its proof needs both. A third adds nothing.
 struct Seen<Block: BlockT> {
 	classical: Vec<Classical<Block>>,
 	/// Post-quantum votes, with their signatures and arrival times.
@@ -787,6 +783,7 @@ impl<Block: BlockT> PqGossipValidator<Block> {
 		{
 			return Err(Some(cost::MALFORMED_COMMIT));
 		}
+		// The classical signatures first, so a commit that fails them costs no ML-DSA verification.
 		check_compact_commit::<Block>(&commit, &voter_set, round, set_id, None).map_err(Some)?;
 		let messages: Vec<_> = commit
 			.precommits
@@ -799,6 +796,7 @@ impl<Block: BlockT> PqGossipValidator<Block> {
 			if !voters.verify(round.0, id, message, signature) {
 				debug!(target: LOG_TARGET, "Bad post-quantum commit signature of {id}");
 				self.note_global("commit", "invalid");
+				// Every classical signature, then the PQ ones up to this one.
 				let signatures_checked = (commit.precommits.len() + i) as i32;
 				return Err(Some(
 					Misbehavior::BadCommitMessage {
@@ -818,6 +816,8 @@ impl<Block: BlockT> PqGossipValidator<Block> {
 				self.note_pq(set_id.0, round.0, index, message, signature);
 			}
 		}
+		// Noted in the pairing in every phase. Only under `Required` does the voter wait for
+		// PQ-checked commits.
 		if voters.required() {
 			self.send_global(set_id.0, PqGlobal::Commit { round, set_id, commit, sender: *who });
 		}
@@ -833,6 +833,8 @@ impl<Block: BlockT> PqGossipValidator<Block> {
 		if !self.classical.catch_up_expected(who, set_id, catch_up.round_number) {
 			return Err(Some(Misbehavior::OutOfScopeMessage.cost()));
 		}
+		// A PQ catch-up only matters where the voter waits for PQ signatures. Below `Required`
+		// the classical catch-up is enough.
 		let Some((voters, voter_set)) =
 			self.voters(set_id.0).filter(|(voters, _)| voters.required())
 		else {
@@ -845,6 +847,8 @@ impl<Block: BlockT> PqGossipValidator<Block> {
 		{
 			return Err(Some(cost::MALFORMED_CATCH_UP));
 		}
+		// The classical signatures first, so a catch-up that fails them costs no ML-DSA
+		// verification.
 		check_catch_up::<Block>(&catch_up, &voter_set, set_id, None).map_err(Some)?;
 		let round = catch_up.round_number;
 		let votes: Vec<_> = catch_up
@@ -1296,7 +1300,10 @@ impl<Block: BlockT> PqWorker<Block> {
 				return;
 			},
 		};
-		// Well-formed but invalid: exercises the receivers' signature check.
+		// Attacker build: one flipped byte makes the PQ vote signature invalid while it still
+		// decodes, so receivers reach the signature check and count `invalid`. The flip is applied
+		// before the decode below, which then still succeeds. The classical vote is left alone, so
+		// under `Shadow` finality goes on and under `Required` this voter counts as absent.
 		#[cfg(feature = "pq-attack")]
 		let signature = {
 			let mut signature = signature;
@@ -1511,7 +1518,7 @@ mod tests {
 			pairing.note_classical(1, 5, 3, prevote(10), at, true, None),
 			ClassicalNoted::Dropped
 		);
-		assert!(pairing.rounds.get(&(1, 5)).is_none());
+		assert!(!pairing.rounds.contains_key(&(1, 5)));
 		// A later set takes every round of the earlier one.
 		assert_eq!(pairing.prune(2, 0), vec![(0, Unpaired::Missing)]);
 		assert!(pairing.rounds.is_empty());

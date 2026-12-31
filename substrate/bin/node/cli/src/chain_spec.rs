@@ -59,7 +59,8 @@ pub struct Extensions {
 	pub bad_blocks: sc_client_api::BadBlocks<Block>,
 	/// The light sync state extension used by the sync-state rpc.
 	pub light_sync_state: sc_sync_state_rpc::LightSyncStateExtension,
-	/// Blocks accepted without a valid PQ seal.
+	/// Blocks accepted without a valid PQ seal: those a halted chain authored under
+	/// `--pq-seal-override`, so that nodes need no flag to sync them.
 	#[serde(default)]
 	pub pq_seal_exemptions: sc_consensus_pq_seal::Exemptions,
 }

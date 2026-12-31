@@ -83,7 +83,8 @@ pub struct PqSet {
 }
 
 impl PqSet {
-	/// The set announced by `change`, `None` when it has no keys.
+	/// The set announced by `change`, `None` when it has no keys. The runtime announces no keys
+	/// before its `SessionKeys` have a `grpq` field, so such a set is in Phase 0.
 	pub fn from_change(change: pq::PqSetChange) -> Option<Self> {
 		(!change.authorities.is_empty())
 			.then(|| PqSet { authorities: change.authorities, phase: change.phase })

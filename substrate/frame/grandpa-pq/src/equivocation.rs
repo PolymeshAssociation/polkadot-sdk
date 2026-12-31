@@ -177,7 +177,9 @@ where
 }
 
 /// Checks [`PqEquivocationProof`]s with key ownership proof system `P` and reports them to `R`
-/// as `pallet_grandpa` equivocation offences. Unsigned reports live `L` blocks.
+/// as `pallet_grandpa` equivocation offences. Unsigned reports live `L` blocks. Sharing
+/// `pallet_grandpa`'s offence type and `TimeSlot` makes a classical and a PQ report of one
+/// equivocation the same offence.
 pub struct EquivocationReportSystem<T, R, P, L>(core::marker::PhantomData<(T, R, P, L)>);
 
 impl<T, R, P, L>
@@ -287,6 +289,9 @@ impl<T: Config> Pallet<T> {
 		else {
 			return InvalidTransaction::Call.into();
 		};
+		// As in `pallet_grandpa`. The report is unsigned and free, and checking it costs two
+		// membership proofs and two ML-DSA verifications, so only the node that saw the
+		// equivocation submits it, and it is not gossiped.
 		if !matches!(source, TransactionSource::Local | TransactionSource::InBlock) {
 			log::warn!(
 				target: LOG_TARGET,

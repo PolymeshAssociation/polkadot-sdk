@@ -473,6 +473,7 @@ pub struct BlockImportOperation<Block: BlockT> {
 	new_state: Option<BackendTransaction<HashingFor<Block>>>,
 	aux: Vec<(Vec<u8>, Option<Vec<u8>>)>,
 	finalized_blocks: Vec<(Block::Hash, Option<Justification>)>,
+	appended_justifications: Vec<(Block::Hash, Justification)>,
 	set_head: Option<Block::Hash>,
 }
 
@@ -580,6 +581,15 @@ impl<Block: BlockT> backend::BlockImportOperation<Block> for BlockImportOperatio
 		Ok(())
 	}
 
+	fn append_justification(
+		&mut self,
+		hash: Block::Hash,
+		justification: Justification,
+	) -> sp_blockchain::Result<()> {
+		self.appended_justifications.push((hash, justification));
+		Ok(())
+	}
+
 	fn mark_head(&mut self, hash: Block::Hash) -> sp_blockchain::Result<()> {
 		assert!(self.pending_block.is_none(), "Only one set block per operation is allowed");
 		self.set_head = Some(hash);
@@ -667,6 +677,7 @@ impl<Block: BlockT> backend::Backend<Block> for Backend<Block> {
 			new_state: None,
 			aux: Default::default(),
 			finalized_blocks: Default::default(),
+			appended_justifications: Default::default(),
 			set_head: None,
 		})
 	}
@@ -685,6 +696,9 @@ impl<Block: BlockT> backend::Backend<Block> for Backend<Block> {
 			for (block, justification) in operation.finalized_blocks {
 				self.blockchain.finalize_header(block, justification)?;
 			}
+		}
+		for (block, justification) in operation.appended_justifications {
+			self.blockchain.append_justification(block, justification)?;
 		}
 
 		if let Some(pending_block) = operation.pending_block {

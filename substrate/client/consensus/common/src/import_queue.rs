@@ -334,8 +334,11 @@ pub(crate) async fn verify_single_block_metered<B: BlockT, V: Verifier<B>>(
 	// Skip block verification for warp synced blocks.
 	// They have been verified within warp sync proof verification.
 	if matches!(block_origin, BlockOrigin::WarpSync) {
+		// The justifications are stored, for warp proofs served from this node.
+		let mut import_block = BlockImportParams::new(block_origin, header);
+		import_block.justifications = justifications;
 		return Ok(SingleBlockVerificationOutcome::Verified(SingleBlockImportParameters {
-			import_block: BlockImportParams::new(block_origin, header),
+			import_block,
 			hash: block.hash,
 			block_origin: peer,
 			verification_time: Duration::ZERO,
@@ -434,4 +437,90 @@ pub(crate) async fn import_single_block_metered<Block: BlockT>(
 	}
 
 	import_handler::<Block>(number, hash, parent_hash, block_origin, imported)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::block_import::BlockCheckParams;
+	use futures::executor::block_on;
+	use sp_runtime::ConsensusEngineId;
+	use sp_test_primitives::{Block, Header};
+	use std::sync::Mutex;
+
+	/// Records the justifications of every block it imports.
+	#[derive(Default)]
+	struct RecordingImport(Mutex<Vec<Option<Justifications>>>);
+
+	#[async_trait::async_trait]
+	impl BlockImport<Block> for RecordingImport {
+		type Error = ConsensusError;
+
+		async fn check_block(
+			&self,
+			_block: BlockCheckParams<Block>,
+		) -> Result<ImportResult, Self::Error> {
+			Ok(ImportResult::imported(false))
+		}
+
+		async fn import_block(
+			&self,
+			block: BlockImportParams<Block>,
+		) -> Result<ImportResult, Self::Error> {
+			self.0.lock().unwrap().push(block.justifications);
+			Ok(ImportResult::imported(true))
+		}
+	}
+
+	struct PassThrough;
+
+	#[async_trait::async_trait]
+	impl Verifier<Block> for PassThrough {
+		async fn verify(
+			&self,
+			block: BlockImportParams<Block>,
+		) -> Result<BlockImportParams<Block>, String> {
+			Ok(block)
+		}
+	}
+
+	const ENGINE_ID: ConsensusEngineId = *b"TEST";
+
+	fn incoming(justifications: &Justifications) -> IncomingBlock<Block> {
+		let header = Header::new(
+			1,
+			Default::default(),
+			Default::default(),
+			Default::default(),
+			Default::default(),
+		);
+		IncomingBlock {
+			hash: header.hash(),
+			header: Some(header),
+			body: None,
+			indexed_body: None,
+			justifications: Some(justifications.clone()),
+			origin: None,
+			allow_missing_state: true,
+			skip_execution: true,
+			import_existing: false,
+			state: None,
+		}
+	}
+
+	#[test]
+	fn warp_synced_block_is_imported_with_its_justifications() {
+		let justifications = Justifications::from((ENGINE_ID, vec![1, 2, 3]));
+		for origin in [BlockOrigin::WarpSync, BlockOrigin::NetworkInitialSync] {
+			let mut import = RecordingImport::default();
+			block_on(import_single_block(
+				&mut import,
+				origin,
+				incoming(&justifications),
+				&PassThrough,
+			))
+			.unwrap();
+			assert_eq!(*import.0.lock().unwrap(), vec![Some(justifications.clone())], "{origin:?}");
+		}
+	}
 }

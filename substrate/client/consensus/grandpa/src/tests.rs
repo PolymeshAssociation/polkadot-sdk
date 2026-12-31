@@ -146,7 +146,8 @@ impl TestNetFactory for GrandpaTestNet {
 	fn make_block_import(
 		&self,
 		client: PeersClient,
-	) -> (BlockImportAdapter<Self::BlockImport>, Option<BoxJustificationImport<Block>>, PeerData) {
+	) -> (BlockImportAdapter<Self::BlockImport>, Option<BoxJustificationImport<Block>>, PeerData)
+	{
 		let (client, backend) = (client.as_client(), client.as_backend());
 		let (import, link) = block_import(
 			client.clone(),
@@ -1216,6 +1217,67 @@ async fn test_bad_justification() {
 	);
 
 	assert_eq!(block_import.import_block(block()).await.unwrap(), ImportResult::AlreadyInChain);
+}
+
+#[tokio::test]
+async fn warp_and_gap_sync_keep_what_warp_proofs_need() {
+	use crate::AuthoritySetChanges;
+	use sc_client_api::BlockBackend;
+
+	let peers = &[Ed25519Keyring::Alice, Ed25519Keyring::Bob];
+	let api = TestApi::new(make_ids(peers));
+	let mut net = GrandpaTestNet::new(api, 2, 0);
+
+	// Peer 1 builds #1, #2, signalling a forced change with median last finalized #1, and #3,
+	// signalling a standard change.
+	let change = || ScheduledChange { next_authorities: make_ids(peers), delay: 0 };
+	let mut hashes = net.peer(1).push_blocks(1, false);
+	hashes.extend(net.peer(1).generate_blocks(1, BlockOrigin::File, |mut builder| {
+		add_forced_change(&mut builder, 1, change());
+		builder.build().unwrap().block
+	}));
+	hashes.extend(net.peer(1).generate_blocks(1, BlockOrigin::File, |mut builder| {
+		add_scheduled_change(&mut builder, change());
+		builder.build().unwrap().block
+	}));
+	let source = net.peer(1).client().as_client();
+	let blocks = hashes
+		.iter()
+		.map(|hash| source.block(*hash).unwrap().unwrap().block)
+		.collect::<Vec<_>>();
+
+	let client = net.peer(0).client().clone();
+	let (block_import, ..) = net.make_block_import(client.clone());
+	let full_client = client.as_client();
+	let import = |origin, block: &Block| {
+		let mut import = BlockImportParams::new(origin, block.header.clone());
+		import.body = Some(block.extrinsics.clone());
+		import.fork_choice = Some(ForkChoiceStrategy::LongestChain);
+		import
+	};
+	let changes = || {
+		let set: AuthoritySet<Hash, BlockNumber> =
+			crate::aux_schema::load_authorities(&*full_client).unwrap();
+		set.authority_set_changes
+	};
+
+	// Warp sync imports #3 with its justification.
+	let justifications = Justifications::from((GRANDPA_ENGINE_ID, vec![1, 2, 3]));
+	for block in &blocks {
+		let mut params = import(BlockOrigin::WarpSync, block);
+		if block.header.number == 3 {
+			params.justifications = Some(justifications.clone());
+		}
+		block_import.import_block(params).await.unwrap();
+	}
+	assert_eq!(changes(), AuthoritySetChanges::empty());
+	assert_eq!(full_client.justifications(hashes[2]).unwrap(), Some(justifications));
+
+	// Gap sync re-imports them, #3 twice.
+	for block in blocks.iter().chain(blocks.last()) {
+		block_import.import_block(import(BlockOrigin::GapSync, block)).await.unwrap();
+	}
+	assert_eq!(changes(), AuthoritySetChanges::from(vec![(0, 1), (1, 3)]));
 }
 
 #[tokio::test]
@@ -2876,18 +2938,10 @@ async fn required_set_finalizes_with_paired_votes() {
 	let pq_voters = PqVoters::new(0, &make_ids(peers), Some(&required_set(peers))).unwrap();
 	for (peer_id, registry) in registries.iter().enumerate() {
 		let client = net.lock().peers[peer_id].client().as_client();
-		let justification = best_justification::<_, Block>(&*client).unwrap().unwrap();
-		let (hash, pq_justification) =
-			aux_schema::best_pq_justification::<_, Block>(&*client).unwrap().unwrap();
-		assert_eq!(hash, justification.target().1);
-		assert!(communication::pq::verify_justification(
-			&pq_voters,
-			&justification,
-			&pq_justification
-		));
-
-		// Every stored `FRNK` justification has a valid `FRNQ` beside it.
+		// Every stored `FRNK` justification has a valid `FRNQ` beside it, and the latest names
+		// the latest PQ-justified block.
 		let mut stored = 0;
+		let mut latest = None;
 		for number in 1..=20 {
 			let hash = client.hash(number).unwrap().unwrap();
 			let justifications = sc_client_api::BlockBackend::justifications(&*client, hash);
@@ -2898,8 +2952,10 @@ async fn required_set_finalizes_with_paired_votes() {
 			let pq = PqJustification::decode_all(&mut &pq[..]).unwrap();
 			assert!(communication::pq::verify_justification(&pq_voters, &classical, &pq));
 			stored += 1;
+			latest = Some((number, hash));
 		}
 		assert!(stored > 0);
+		assert_eq!(aux_schema::latest_pq_justified::<_, Block>(&*client).unwrap(), latest);
 		assert_eq!(metric_sum(registry, PQ_VOTES, &[("result", "invalid")]), 0);
 	}
 }

@@ -46,8 +46,12 @@ const SET_STATE_KEY: &[u8] = b"grandpa_completed_round";
 const CONCLUDED_ROUNDS: &[u8] = b"grandpa_concluded_rounds";
 const AUTHORITY_SET_KEY: &[u8] = b"grandpa_voters";
 const BEST_JUSTIFICATION: &[u8] = b"grandpa_best_justification";
+// The PQ data has keys of its own, so `SET_STATE_KEY` and `BEST_JUSTIFICATION` keep upstream's
+// encoding. `PQ_COMPLETED_ROUND` holds the PQ signatures of the last completed round, loaded at
+// startup so a restarted voter can still answer a catch-up request for that round.
+// `PQ_LATEST_JUSTIFIED` names the latest finalized block stored with a PQ justification.
 const PQ_COMPLETED_ROUND: &[u8] = b"grandpa_pq_completed_round";
-const PQ_BEST_JUSTIFICATION: &[u8] = b"grandpa_pq_best_justification";
+const PQ_LATEST_JUSTIFIED: &[u8] = b"grandpa_pq_latest_justified";
 
 const CURRENT_VERSION: u32 = 4;
 
@@ -616,29 +620,25 @@ where
 	load_decode::<_, GrandpaJustification<Block>>(backend, BEST_JUSTIFICATION)
 }
 
-/// Update the post-quantum justification of the latest finalized block, `(hash, justification)`,
-/// on disk. `None` removes it.
-pub(crate) fn update_best_pq_justification<Block: BlockT, F, R>(
-	justification: Option<(Block::Hash, &sp_consensus_grandpa::pq::PqJustification)>,
+/// Record block `(number, hash)` as the latest finalized block stored with a post-quantum
+/// justification.
+pub(crate) fn update_latest_pq_justified<Block: BlockT, F, R>(
+	number: NumberFor<Block>,
+	hash: Block::Hash,
 	write_aux: F,
 ) -> R
 where
-	F: FnOnce(&[(&'static [u8], &[u8])], &[&'static [u8]]) -> R,
+	F: FnOnce(&[(&'static [u8], &[u8])]) -> R,
 {
-	match justification {
-		Some(justification) => {
-			let encoded = justification.encode();
-			write_aux(&[(PQ_BEST_JUSTIFICATION, &encoded[..])], &[])
-		},
-		None => write_aux(&[], &[PQ_BEST_JUSTIFICATION]),
-	}
+	let encoded = (number, hash).encode();
+	write_aux(&[(PQ_LATEST_JUSTIFIED, &encoded[..])])
 }
 
-/// Fetch the post-quantum justification of the latest finalized block, with that block's hash.
-pub(crate) fn best_pq_justification<B: AuxStore, Block: BlockT>(
+/// The latest finalized block stored with a post-quantum justification, `(number, hash)`.
+pub(crate) fn latest_pq_justified<B: AuxStore, Block: BlockT>(
 	backend: &B,
-) -> ClientResult<Option<(Block::Hash, sp_consensus_grandpa::pq::PqJustification)>> {
-	load_decode(backend, PQ_BEST_JUSTIFICATION)
+) -> ClientResult<Option<(NumberFor<Block>, Block::Hash)>> {
+	load_decode(backend, PQ_LATEST_JUSTIFIED)
 }
 
 /// Write the post-quantum signatures of the last completed round.

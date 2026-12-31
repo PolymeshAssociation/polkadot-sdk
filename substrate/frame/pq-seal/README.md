@@ -33,7 +33,8 @@ seals removed. `Phase` controls production and enforcement:
    `PqSeal::seal_key(authority_index, next)`. `next` is true when
    `GenesisSlot != 0 && slot >= Babe::current_epoch_start() + EpochDuration`: such a block starts a
    new epoch, so the next set authored it. The phase is `pallet_pq_seal::Phase`.
-3. In the node, wrap the BABE block import in `PqSealBlockImport::new(babe_import, client, prometheus_registry)`, and
+3. In the node, wrap the BABE block import in
+   `PqSealBlockImport::new(babe_import, client, prometheus_registry, seal_overrides)`, and
    pass the wrapper to both the import queue and `start_babe`. Wrap the proposer factory in
    `PqSealProposerFactory`.
 4. Offence reports, so that forged classical evidence cannot slash a validator:
@@ -44,6 +45,26 @@ seals removed. `Phase` controls production and enforcement:
 
 The kitchensink runtime (`substrate/bin/node/runtime`) and node (`substrate/bin/node/cli`) are the
 reference wiring.
+
+## Recovering a chain halted in `Required`
+
+If no author can produce a valid seal under `Required`, every block is rejected, including the one
+that would carry `set_phase(Shadow)`. `sc-consensus-pq-seal` has two node-local exceptions,
+`SealOverrides`:
+
+- **`--pq-seal-override`** (`required_as_shadow`). The node reads `Required` as `Shadow`, so a
+  missing or invalid seal is logged, counted and accepted. With enough nodes restarted on it, the
+  chain resumes and root lowers the phase. It accepts any unsealed block under `Required`, which is
+  the downgrade an attacker holding only sr25519 keys wants, so it is for recovery only.
+- **`pqSealExemptions: [[number, hash], ...]`** (`Exemptions`, a chain spec extension). The blocks
+  authored under the flag have parents whose state says `Required`, so they stay invalid under the
+  on-chain rule, and a node that full-syncs later would stop at the first of them. A release lists
+  them by number and block hash, and the flag is dropped. An entry exempts that one block and
+  nothing else.
+
+Procedure: restart the nodes with the flag, call `set_phase(Shadow)` once the chain resumes, ship a
+release whose chain spec lists the blocks authored between the halt and that call, and restart the
+nodes without the flag.
 
 ## Bootstrapping a network on the kitchensink
 

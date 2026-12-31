@@ -39,7 +39,7 @@ Usage: python3 pq-net.py STEP [ARGS]
                                node on PORT, validates
   chill NAME                   NAME's stash chills
   force-era                    sudo `force_new_era` from Alice
-  validators                   session validators, `PqSeal::Authorities` count, offence count
+  validators                   session validators, `PqSeal::AuthorityCount`, offence count
 
 Validator i serves RPC on 9950+i (`pq-local-net.sh`). Run from the polkadot-sdk root. The node
 binary is `$PQ_BIN` (default `target/release/substrate-node`), the signer `$PQ_TOOL` (default
@@ -406,8 +406,8 @@ def session_validators(port=9950):
 
 def validators(port=9950):
     print("session validators:", session_validators(port))
-    auth = bytes.fromhex((storage(port, b"PqSeal", b"Authorities") or "0x00")[2:])
-    print("PqSeal authorities:", auth[0] >> 2)
+    count = bytes.fromhex((storage(port, b"PqSeal", b"AuthorityCount") or "0x00000000")[2:])
+    print("PqSeal authorities:", int.from_bytes(count, "little"))
     prefix = "0x" + (twox128(b"Offences") + twox128(b"Reports")).hex()
     print("offence reports:", len(rpc(port, "state_getKeysPaged", [prefix, 100])))
 

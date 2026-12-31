@@ -78,12 +78,26 @@ fn new_session_keeps_order() {
 		let current = vec![(1, key("Alice")), (2, key("Bob"))];
 		let queued = vec![(3, key("Charlie")), (1, key("Alice")), (2, key("Bob"))];
 		PqSeal::on_new_session(true, session(&current), session(&queued));
-		assert_eq!(Authorities::<Test>::get().to_vec(), vec![key("Alice"), key("Bob")]);
-		assert_eq!(
-			NextAuthorities::<Test>::get().to_vec(),
-			vec![key("Charlie"), key("Alice"), key("Bob")]
-		);
+		assert_eq!(PqSeal::seal_keys(false), vec![key("Alice"), key("Bob")]);
+		assert_eq!(PqSeal::seal_keys(true), vec![key("Charlie"), key("Alice"), key("Bob")]);
 		assert_eq!(PqSeal::seal_key(0, true), Some(key("Charlie")));
+	});
+}
+
+#[test]
+fn smaller_new_set_removes_trailing_keys() {
+	new_test_ext().execute_with(|| {
+		let three = vec![(1, key("Alice")), (2, key("Bob")), (3, key("Charlie"))];
+		PqSeal::on_genesis_session(session(&three));
+		let one = vec![(2, key("Bob"))];
+		PqSeal::on_new_session(true, session(&one), session(&one));
+		for next in [false, true] {
+			assert_eq!(PqSeal::seal_keys(next), vec![key("Bob")]);
+			assert_eq!(PqSeal::seal_key(1, next), None);
+			assert_eq!(PqSeal::seal_key(2, next), None);
+		}
+		assert_eq!(Authorities::<Test>::iter().count(), 1);
+		assert_eq!(NextAuthorities::<Test>::iter().count(), 1);
 	});
 }
 
@@ -278,9 +292,7 @@ mod babe_report {
 	use crate::equivocation::{PqBabeEquivocationReportSystem, PqKeyOwnerProof};
 	use sp_consensus_babe::EquivocationProof;
 	use sp_consensus_pq_seal::signing_payload;
-	use sp_runtime::{
-		traits::Header as _, transaction_validity::TransactionValidityError, Digest, DigestItem,
-	};
+	use sp_runtime::{transaction_validity::TransactionValidityError, Digest, DigestItem};
 	use sp_staking::offence::OffenceReportSystem;
 
 	type Report =
@@ -485,9 +497,6 @@ mod key_owner_proof {
 	type System = PqKeyOwnerProofSystem<MockProof>;
 
 	fn proof(validator: u8, session: u8) -> PqKeyOwnerProof {
-		let mut babe = [0u8; 32];
-		babe[0] = validator;
-		babe[1] = session;
 		let mut pq = sp_std::vec![0u8; <AuthorityId as ByteArray>::LEN];
 		pq[0] = validator;
 		pq[1] = session;

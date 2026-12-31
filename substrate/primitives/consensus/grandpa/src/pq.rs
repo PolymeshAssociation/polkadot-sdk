@@ -96,6 +96,50 @@ pub struct PqJustification {
 	pub signatures: Vec<AuthoritySignature>,
 }
 
+/// Whether `pq_justification` holds the post-quantum signature of each precommit of
+/// `justification` in set `set_id`, under the key `key_of` gives for the precommit's voter.
+pub fn verify_justification<'a, Header, F>(
+	set_id: SetId,
+	key_of: F,
+	justification: &crate::GrandpaJustification<Header>,
+	pq_justification: &PqJustification,
+) -> bool
+where
+	Header: sp_runtime::traits::Header,
+	F: Fn(&crate::AuthorityId) -> Option<&'a AuthorityId>,
+{
+	use sp_application_crypto::RuntimeAppPublic;
+	let precommits = &justification.commit.precommits;
+	precommits.len() == pq_justification.signatures.len() &&
+		precommits.iter().zip(&pq_justification.signatures).all(|(signed, signature)| {
+			let message = finality_grandpa::Message::Precommit(signed.precommit.clone());
+			key_of(&signed.id).is_some_and(|key| {
+				key.verify(&signing_payload(justification.round, set_id, &message), signature)
+			})
+		})
+}
+
+/// [`verify_justification`] for set `set_id` with classical keys `authorities` and post-quantum
+/// keys `pq_authorities`, which list the set's authorities in one order.
+pub fn verify_justification_for_set<Header: sp_runtime::traits::Header>(
+	set_id: SetId,
+	authorities: &[(crate::AuthorityId, crate::AuthorityWeight)],
+	pq_authorities: &[AuthorityId],
+	justification: &crate::GrandpaJustification<Header>,
+	pq_justification: &PqJustification,
+) -> bool {
+	authorities.len() == pq_authorities.len() &&
+		verify_justification(
+			set_id,
+			|id| {
+				let index = authorities.iter().position(|(authority, _)| authority == id)?;
+				pq_authorities.get(index)
+			},
+			justification,
+			pq_justification,
+		)
+}
+
 /// A GRANDPA equivocation with the post-quantum signature of each of its two votes.
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo)]
 pub struct PqEquivocationProof<H, N> {

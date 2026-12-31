@@ -133,6 +133,16 @@ fn new_test_ext() -> sp_io::TestExternalities {
 	new_test_ext_with(&[(1, pq_key(1)), (2, pq_key(2)), (3, pq_key(3))], PqPhase::Off)
 }
 
+/// `new_test_ext` with an in-memory keystore.
+#[cfg(feature = "runtime-benchmarks")]
+pub(crate) fn new_bench_ext() -> sp_io::TestExternalities {
+	let mut ext = new_test_ext();
+	ext.register_extension(sp_keystore::KeystoreExt::new(
+		sp_keystore::testing::MemoryKeystore::new(),
+	));
+	ext
+}
+
 /// Finalizes the current block and starts the next one with an empty digest.
 fn next_block() {
 	let n = System::block_number();

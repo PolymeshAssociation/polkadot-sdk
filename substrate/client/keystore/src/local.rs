@@ -441,7 +441,21 @@ impl Keystore for LocalKeystore {
 			public: &ml_dsa65::Public,
 			msg: &[u8],
 		) -> std::result::Result<Option<ml_dsa65::Signature>, TraitError> {
-			self.sign::<ml_dsa65::Pair>(key_type, public, msg)
+			let signature = self.sign::<ml_dsa65::Pair>(key_type, public, msg)?;
+			// Attacker build: ImOnline heartbeat PQ signatures that decode but are invalid. The
+			// heartbeat is signed inside the runtime's offchain worker, so a node-only build can
+			// reach that signature only through this host-side keystore call. The flip applies
+			// only to `impq` keys, so seals (`pqsl`) and GRANDPA votes (`grpq`) stay valid.
+			#[cfg(feature = "pq-attack-heartbeat")]
+			let signature = signature.map(|mut signature| {
+				if key_type == KeyTypeId(*b"impq") {
+					if let Some(byte) = AsMut::<[u8]>::as_mut(&mut signature).last_mut() {
+						*byte ^= 1;
+					}
+				}
+				signature
+			});
+			Ok(signature)
 		}
 	}
 

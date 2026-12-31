@@ -73,7 +73,11 @@ pub fn as_pq_seal(log: &DigestItem) -> Option<&[u8]> {
 }
 
 /// Blocks accepted without a valid seal in every phase, by number and hash: the chain spec
-/// extension `pqSealExemptions`.
+/// extension `pqSealExemptions`. It lists the blocks a halted chain authored under
+/// `--pq-seal-override`. Their parents' state says [`PqPhase::Required`], so they stay invalid
+/// under the on-chain rule, and a node that full-syncs later would stop at the first of them.
+/// With them listed, the flag can be dropped, so no node is left accepting every unsealed block.
+/// An entry matches only on both number and block hash, so it exempts that one block.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Exemptions(pub Vec<(u64, H256)>);
 
@@ -83,10 +87,13 @@ impl Exemptions {
 	}
 }
 
-/// Node-local exceptions to the on-chain seal phase.
+/// Node-local exceptions to the on-chain seal phase. A chain in [`PqPhase::Required`] whose
+/// authors cannot seal accepts no block, including the one that would carry root's `set_phase`.
 #[derive(Clone, Debug, Default)]
 pub struct SealOverrides {
-	/// Read [`PqPhase::Required`] as [`PqPhase::Shadow`], and no phase above it.
+	/// Read [`PqPhase::Required`] as [`PqPhase::Shadow`], and no phase above it. Set during
+	/// recovery only. It accepts any unsealed block under [`PqPhase::Required`], which is the
+	/// downgrade an attacker holding only sr25519 keys wants.
 	pub required_as_shadow: bool,
 	/// Blocks accepted without a valid seal.
 	pub exemptions: Exemptions,
@@ -150,6 +157,10 @@ where
 		if !api.has_api::<dyn PqSealApi<B>>(at).map_err(api_error)? {
 			return Ok(());
 		}
+		// Attacker build: every block goes out without a PQ seal, as from a CRQC that holds only
+		// the author's sr25519 key. The return comes before the phase check so that `Required`
+		// does not stop this node from proposing, and importers must reject the block
+		// themselves. It exercises the `missing` path of `verify_seal`.
 		if cfg!(feature = "pq-attack-unsealed") {
 			return Ok(());
 		}
@@ -178,8 +189,11 @@ where
 		let Some(signature) = signature else {
 			return unsealed(format!("seal key {public:?} not in the keystore"));
 		};
-		// Well-formed but invalid: exercises the verifier's signature check, not just the "seal
-		// missing" path.
+		// Attacker build: the seal keeps its length and decodes, but one flipped byte makes it
+		// invalid, so importers reach the signature check (`invalid`, not `missing` or
+		// `malformed`). The flip is applied here, after the keystore signs, because the key still
+		// has to be present. BABE signs the header after this seal is pushed, so the block fails
+		// on the PQ seal alone.
 		#[cfg(feature = "pq-attack")]
 		let signature = {
 			let mut signature = signature;
@@ -352,10 +366,14 @@ impl<I, C> PqSealBlockImport<I, C> {
 		let hash = block.post_hash();
 		let last = block.header.digest().logs().last();
 		let signature = last.and_then(as_pq_seal).map(<[u8]>::to_vec);
+		// The BABE verifier has already moved the BABE seal to `post_digests`. Index 0 puts the PQ
+		// seal back before it, the order the author built, so `post_hash` is the block's hash.
 		if signature.is_some() {
 			let item = block.header.digest_mut().pop().expect("last digest item exists; qed");
 			block.post_digests.insert(0, item);
 		}
+		// This node sealed its own block, and under `Required` its proposer refuses to leave one
+		// unsealed.
 		if block.origin == BlockOrigin::Own {
 			return Ok(());
 		}
@@ -392,6 +410,8 @@ where
 {
 	let api = client.runtime_api();
 	let at = *header.parent_hash();
+	// A parent without the API runs a classical runtime: the chain has not added the seal, or
+	// this is the first block executed under the runtime that adds it.
 	if !api.has_api::<dyn PqSealApi<B>>(at).map_err(api_error)? {
 		return Ok(());
 	}

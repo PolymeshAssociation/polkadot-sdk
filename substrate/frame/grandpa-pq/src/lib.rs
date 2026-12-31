@@ -46,6 +46,8 @@ use sp_runtime::{traits::Zero, DigestItem};
 use sp_session::GetValidatorCount;
 use sp_staking::offence::OffenceReportSystem;
 
+#[cfg(feature = "runtime-benchmarks")]
+mod benchmarking;
 pub mod equivocation;
 #[cfg(test)]
 mod tests;
@@ -120,6 +122,8 @@ pub mod pallet {
 	impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
 		fn build(&self) {
 			SetIdPhase::<T>::insert(0, self.phase);
+			// `pallet_session`'s genesis may already have called `on_genesis_session`, which
+			// writes set 0 with its authorities and phase `Off`.
 			CurrentSet::<T>::mutate(|set| match set {
 				Some(set) => set.phase = self.phase,
 				None => {
@@ -158,11 +162,14 @@ pub mod pallet {
 
 	#[pallet::hooks]
 	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
+		/// Charges the weight of `on_finalize`, which cannot return one.
 		fn on_initialize(_n: BlockNumberFor<T>) -> Weight {
 			T::DbWeight::get().reads_writes(5, 4)
 		}
 
 		fn on_finalize(n: BlockNumberFor<T>) {
+			// Enact first: a change signaled in this block may replace `PendingSet`, which still
+			// holds a set due at `n`.
 			Self::enact_pending(n);
 			Self::signal_new_set(n);
 		}
@@ -262,12 +269,12 @@ pub mod pallet {
 
 /// Weights of [`Pallet::report_pq_equivocation`].
 pub trait WeightInfo {
-	fn report_pq_equivocation(validator_count: u32, max_nominators_per_validator: u32) -> Weight;
-}
+	/// [`pq::check_pq_equivocation_proof`]: two ed25519 and two ML-DSA-65 verifications.
+	fn check_pq_equivocation_proof() -> Weight;
 
-impl WeightInfo for () {
-	/// `pallet_grandpa`'s classical report, a second membership proof, and two ML-DSA-65
-	/// verifications.
+	/// `pallet_grandpa`'s classical report, a second membership proof, and
+	/// [`Self::check_pq_equivocation_proof`]. The membership proof term copies `pallet_grandpa`'s
+	/// default weights, including its floor of 100 validators.
 	fn report_pq_equivocation(validator_count: u32, max_nominators_per_validator: u32) -> Weight {
 		use frame_support::weights::constants::{
 			RocksDbWeight, WEIGHT_REF_TIME_PER_MICROS, WEIGHT_REF_TIME_PER_NANOS,
@@ -283,7 +290,17 @@ impl WeightInfo for () {
 			max_nominators_per_validator,
 		)
 		.saturating_add(membership_proof)
-		.saturating_add(Weight::from_parts(2 * 100 * WEIGHT_REF_TIME_PER_MICROS, 0))
+		.saturating_add(Self::check_pq_equivocation_proof())
+	}
+}
+
+/// [`WeightInfo::check_pq_equivocation_proof`] for `()`, in picoseconds.
+const CHECK_PQ_EQUIVOCATION_PROOF_REF_TIME: u64 = 146_000_000;
+
+impl WeightInfo for () {
+	/// Measured on an Apple M3 Max, `-s 100 -r 5`, Polymesh develop runtime.
+	fn check_pq_equivocation_proof() -> Weight {
+		Weight::from_parts(CHECK_PQ_EQUIVOCATION_PROOF_REF_TIME, 0)
 	}
 }
 
@@ -307,10 +324,15 @@ impl<T: Config> Pallet<T> {
 		delay: frame_system::pallet_prelude::BlockNumberFor<T>,
 		forced: Option<frame_system::pallet_prelude::BlockNumberFor<T>>,
 	) -> frame_support::dispatch::DispatchResult {
+		// A placeholder `grpq` key has no secret. Under `Required` its holder's votes carry no
+		// valid PQ signature and count as absent, so enough of them stall finality. The count
+		// covers the current and queued validators. Lowering the phase is never refused.
 		frame_support::ensure!(
 			phase < PqPhase::Required || PlaceholderKeys::<T>::get() == 0,
 			Error::<T>::PlaceholderKeys
 		);
+		// A phase holds for a whole set, so a new phase needs a new set. The change keeps the
+		// current voters and only starts the set that [`Self::signal_new_set`] gives the phase.
 		let authorities = pallet_grandpa::Pallet::<T>::grandpa_authorities();
 		pallet_grandpa::Pallet::<T>::schedule_change_now(authorities, delay, forced)?;
 		NextPhase::<T>::put(phase);
@@ -391,6 +413,7 @@ impl<T: Config> OneSessionHandler<T::AccountId> for Pallet<T> {
 	{
 		let (keys, placeholders) = Self::keys_and_placeholders(validators);
 		SessionKeys::<T>::put(&keys);
+		// At genesis the current and queued sets are the same list.
 		PlaceholderKeys::<T>::put(placeholders.saturating_mul(2));
 		CurrentSet::<T>::mutate(|set| match set {
 			Some(set) => set.authorities = keys,

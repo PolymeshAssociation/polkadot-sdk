@@ -563,6 +563,8 @@ where
 			None => best_block_hash,
 		};
 
+		// Under `Required` the runtime refuses a classical report (`RejectInPqMode`), so only
+		// the PQ one is sent.
 		if let Some(pq_voters) = self.pq_voters.as_ref().filter(|voters| voters.required()) {
 			return self.report_pq_equivocation(
 				pq_voters,
@@ -671,7 +673,8 @@ where
 	}
 
 	/// Calls `GrandpaPqApi_<method>` at `hash` with the encoded `args` and `extensions`. `None`
-	/// when the runtime has no `GrandpaPqApi`.
+	/// when the runtime has no `GrandpaPqApi`. A call through the executor needs no
+	/// `GrandpaPqApi` bound on the client, which every generic in this crate would otherwise carry.
 	fn call_pq_api<R: Decode>(
 		&self,
 		hash: Block::Hash,
@@ -1208,6 +1211,8 @@ where
 			Ok(Some(set_state))
 		})?;
 
+		// Votes can still arrive after `completed`. Store them again, unless a later round has
+		// completed since, whose entry would be overwritten.
 		if self.voter_set_state.read().last_completed_round().number == round {
 			self.note_pq_completed(round, historical_votes.seen())?;
 		}
@@ -1612,6 +1617,16 @@ where
 				);
 				e
 			})?;
+		// Beside the `FRNK` justification, in the same commit.
+		if let (true, Some(pq_justification)) = (justification_required, &pq_justification) {
+			use sc_client_api::backend::BlockImportOperation as _;
+			import_op
+				.op
+				.append_justification(hash, (pq::ENGINE_ID, pq_justification.encode()))?;
+			crate::aux_schema::update_latest_pq_justified::<Block, _, _>(number, hash, |insert| {
+				apply_aux(import_op, insert, &[])
+			})?;
+		}
 
 		debug!(target: LOG_TARGET, "Finalizing blocks up to ({:?}, {})", number, hash);
 
@@ -1625,10 +1640,6 @@ where
 		crate::aux_schema::update_best_justification(&justification, |insert| {
 			apply_aux(import_op, insert, &[])
 		})?;
-		crate::aux_schema::update_best_pq_justification::<Block, _, _>(
-			pq_justification.as_ref().map(|pq_justification| (hash, pq_justification)),
-			|insert, delete| apply_aux(import_op, insert, delete),
-		)?;
 
 		let new_authorities = if let Some((canon_hash, canon_number)) = status.new_set_block {
 			// the authority set has changed.
@@ -1685,24 +1696,7 @@ where
 			}
 		}
 
-		Ok((justification_required, new_authorities.map(VoterCommand::ChangeAuthorities)))
-	});
-
-	// Beside the `FRNK` justification, once the block is final.
-	let update_res = update_res.map(|(justification_required, command)| {
-		if let (true, Some(pq_justification)) = (justification_required, pq_justification) {
-			if let Err(e) =
-				client.append_justification(hash, (pq::ENGINE_ID, pq_justification.encode()))
-			{
-				warn!(
-					target: LOG_TARGET,
-					"Failed to store the post-quantum justification of block {:?}: {}",
-					(hash, number),
-					e,
-				);
-			}
-		}
-		command
+		Ok(new_authorities.map(VoterCommand::ChangeAuthorities))
 	});
 
 	match update_res {

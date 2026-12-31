@@ -136,7 +136,9 @@ pub use communication::{
 	pq::grandpa_pq_protocol_name::standard_name as pq_protocol_standard_name,
 };
 pub use finality_grandpa::voter::report;
-pub use finality_proof::{FinalityProof, FinalityProofError, FinalityProofProvider};
+pub use finality_proof::{
+	decode_finality_proof_with_pq, FinalityProof, FinalityProofError, FinalityProofProvider,
+};
 pub use import::{
 	find_forced_change, find_pq_set_change, find_scheduled_change, GrandpaBlockImport,
 };

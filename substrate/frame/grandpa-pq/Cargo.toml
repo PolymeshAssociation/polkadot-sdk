@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 codec = { features = ["derive"], workspace = true }
+finality-grandpa = { optional = true, workspace = true }
+frame-benchmarking = { optional = true, workspace = true }
 frame-support = { workspace = true }
 frame-system = { workspace = true }
 log = { workspace = true }
@@ -29,11 +31,14 @@ sp-staking = { workspace = true }
 pallet-balances = { default-features = true, workspace = true }
 sp-core = { default-features = true, workspace = true }
 sp-io = { default-features = true, workspace = true }
+sp-keystore = { features = ["ml-dsa-65", "std"], workspace = true }
 
 [features]
 default = ["std"]
 std = [
 	"codec/std",
+	"finality-grandpa?/std",
+	"frame-benchmarking?/std",
 	"frame-support/std",
 	"frame-system/std",
 	"log/std",
@@ -45,6 +50,16 @@ std = [
 	"sp-runtime/std",
 	"sp-session/std",
 	"sp-staking/std",
+]
+runtime-benchmarks = [
+	"dep:finality-grandpa",
+	"frame-benchmarking/runtime-benchmarks",
+	"frame-support/runtime-benchmarks",
+	"frame-system/runtime-benchmarks",
+	"pallet-grandpa/runtime-benchmarks",
+	"pallet-session/runtime-benchmarks",
+	"sp-runtime/runtime-benchmarks",
+	"sp-staking/runtime-benchmarks",
 ]
 try-runtime = [
 	"frame-support/try-runtime",

@@ -690,6 +690,7 @@ impl<T: Config> Pallet<T> {
 				Heartbeat { block_number, session_index, authority_index, validators_len };
 
 			let signature = key.sign(&heartbeat.encode()).ok_or(OffchainErr::FailedSigning)?;
+			// Signed under `Shadow` too, where it is checked and logged but not required.
 			let pq_signature = match pq_key {
 				Some(pq_key) if T::PqPhase::get() != PqPhase::Off => Some(Box::new(
 					pq_key.sign(&pq_payload(&heartbeat)).ok_or(OffchainErr::FailedSigning)?,
@@ -771,6 +772,7 @@ impl<T: Config> Pallet<T> {
 
 	/// The post-quantum key an upgrade gives validator `who` before it sets its own. It is
 	/// `placeholder_bytes` over the key type and the encoded `who`, decoded as the key.
+	/// `PqAuthorityId` is generic, so there is no concrete app type for `placeholder_public`.
 	pub fn pq_placeholder(who: &T::AccountId) -> T::PqAuthorityId {
 		let raw = sp_application_crypto::placeholder_bytes(
 			&T::PqAuthorityId::ID.0,
@@ -873,6 +875,8 @@ pub fn pq_payload<BlockNumber: PartialEq + Eq + Decode + Encode>(
 }
 
 /// Session handler of the post-quantum heartbeat keys, a `SessionKeys` field beside the pallet.
+/// A separate type because [`Pallet`] is already the `OneSessionHandler` of the sr25519 key, and
+/// one type cannot implement it for two key types.
 pub struct PqKeyHandler<T>(core::marker::PhantomData<T>);
 
 impl<T: Config> sp_runtime::BoundToRuntimeAppPublic for PqKeyHandler<T> {
@@ -888,6 +892,7 @@ impl<T: Config> OneSessionHandler<T::AccountId> for PqKeyHandler<T> {
 	{
 		let (keys, placeholders) = Pallet::<T>::pq_keys_and_placeholders(validators);
 		PqKeys::<T>::put(WeakBoundedVec::force_from(keys, None));
+		// At genesis the current and queued sets are the same list.
 		PqPlaceholderKeys::<T>::put(placeholders.saturating_mul(2));
 	}
 

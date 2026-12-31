@@ -25,7 +25,9 @@ fn pq_evidence_required<T: Config>() -> bool {
 	Phase::<T>::get() >= PqPhase::Required
 }
 
-/// Rejects offence reports from [`PqPhase::Required`] on, otherwise delegates to `Inner`.
+/// Rejects offence reports from [`PqPhase::Required`] on, otherwise delegates to `Inner`. A
+/// CRQC can forge classical (sr25519, ed25519, ECDSA) equivocation evidence, so a report that
+/// carries no PQ signature could get an honest validator slashed.
 pub struct RejectInPqMode<T, Inner>(sp_std::marker::PhantomData<(T, Inner)>);
 
 impl<T: Config, Reporter, Evidence, Inner> OffenceReportSystem<Reporter, Evidence>
@@ -118,6 +120,9 @@ where
 		key: (KeyTypeId, sp_consensus_babe::AuthorityId),
 		proof: Self::Proof,
 	) -> Option<Self::IdentificationTuple> {
+		// Both keys must belong to one validator in one session. Otherwise a reporter could pair
+		// the offender's BABE key with another validator's seal key, or one from another session,
+		// and the PQ check would run against a key the offender never sealed with.
 		if proof.babe.session() != proof.pq.session() {
 			return None;
 		}

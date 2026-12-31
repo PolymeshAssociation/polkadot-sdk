@@ -16,10 +16,9 @@
 // limitations under the License.
 //! PQ block seal authority keys and seal phase.
 //!
-//! Holds the [`AuthorityId`] of every session validator in the order `pallet_babe` receives them,
-//! so a BABE authority index also indexes these keys. [`Authorities`] is the set of the current
-//! BABE epoch, [`NextAuthorities`] the set of the next one. [`Phase`] decides which seals a block
-//! needs.
+//! Holds the [`AuthorityId`] of every session validator by its BABE authority index, the order
+//! `pallet_babe` receives them in. [`Authorities`] is the set of the current BABE epoch,
+//! [`NextAuthorities`] the set of the next one. [`Phase`] decides which seals a block needs.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -28,7 +27,7 @@ pub use sp_consensus_pq_seal as seal;
 pub mod equivocation;
 
 use codec::Encode;
-use frame_support::{traits::OneSessionHandler, WeakBoundedVec};
+use frame_support::traits::{Get, OneSessionHandler};
 use seal::{AuthorityId, PqPhase};
 use sp_std::vec::Vec;
 
@@ -59,15 +58,21 @@ pub mod pallet {
 		type OtherPlaceholderKeys: Get<u32>;
 	}
 
-	/// Seal keys of the current BABE epoch's authorities.
+	/// Seal keys of the current BABE epoch's authorities, by authority index.
 	#[pallet::storage]
-	pub type Authorities<T: Config> =
-		StorageValue<_, WeakBoundedVec<AuthorityId, T::MaxAuthorities>, ValueQuery>;
+	pub type Authorities<T: Config> = StorageMap<_, Twox64Concat, u32, AuthorityId>;
 
-	/// Seal keys of the next BABE epoch's authorities.
+	/// Number of keys in [`Authorities`].
 	#[pallet::storage]
-	pub type NextAuthorities<T: Config> =
-		StorageValue<_, WeakBoundedVec<AuthorityId, T::MaxAuthorities>, ValueQuery>;
+	pub type AuthorityCount<T: Config> = StorageValue<_, u32, ValueQuery>;
+
+	/// Seal keys of the next BABE epoch's authorities, by authority index.
+	#[pallet::storage]
+	pub type NextAuthorities<T: Config> = StorageMap<_, Twox64Concat, u32, AuthorityId>;
+
+	/// Number of keys in [`NextAuthorities`].
+	#[pallet::storage]
+	pub type NextAuthorityCount<T: Config> = StorageValue<_, u32, ValueQuery>;
 
 	/// The seal phase.
 	#[pallet::storage]
@@ -115,9 +120,16 @@ pub mod pallet {
 		#[pallet::weight(T::DbWeight::get().reads_writes(1, 1))]
 		pub fn set_phase(origin: OriginFor<T>, phase: PqPhase) -> DispatchResult {
 			T::AdminOrigin::ensure_origin(origin)?;
+			// A placeholder key has no secret. Under `Required` its holder cannot seal, so its
+			// blocks are rejected, and a heartbeat key that follows this phase is refused too, so
+			// its holder is reported offline. Enough of them stall the chain. The count covers the
+			// queued set, because those validators author from the next epoch's first block, and
+			// the PQ keys of other pallets, because each key field is filled separately.
+			// Lowering the phase needs no key and is never refused.
 			ensure!(
 				phase < PqPhase::Required ||
-					PlaceholderKeys::<T>::get().saturating_add(T::OtherPlaceholderKeys::get()) == 0,
+					PlaceholderKeys::<T>::get().saturating_add(T::OtherPlaceholderKeys::get()) ==
+						0,
 				Error::<T>::PlaceholderKeys
 			);
 			Phase::<T>::put(phase);
@@ -130,11 +142,17 @@ pub mod pallet {
 impl<T: Config> Pallet<T> {
 	/// Seal key of authority `index` in the current set, or in the next set if `next`.
 	pub fn seal_key(index: u32, next: bool) -> Option<AuthorityId> {
-		// TODO(PQC): this reads and decodes every seal key in the set to return one, on every
-		// proposed and imported block. A per-index storage map would read one key, at the cost
-		// of a migration.
-		let set = if next { NextAuthorities::<T>::get() } else { Authorities::<T>::get() };
-		set.get(index as usize).cloned()
+		if next {
+			NextAuthorities::<T>::get(index)
+		} else {
+			Authorities::<T>::get(index)
+		}
+	}
+
+	/// Keys of the current set, or of the next set if `next`, in authority index order.
+	pub fn seal_keys(next: bool) -> Vec<AuthorityId> {
+		let count = if next { NextAuthorityCount::<T>::get() } else { AuthorityCount::<T>::get() };
+		(0..count).filter_map(|index| Self::seal_key(index, next)).collect()
 	}
 
 	/// The seal key an upgrade gives validator `who` before it sets its own. It is
@@ -143,8 +161,33 @@ impl<T: Config> Pallet<T> {
 		sp_application_crypto::placeholder_public(&seal::KEY_TYPE.0, &who.encode())
 	}
 
-	fn bound(keys: Vec<AuthorityId>) -> WeakBoundedVec<AuthorityId, T::MaxAuthorities> {
-		WeakBoundedVec::force_from(keys, Some("PQ seal authorities exceed MaxAuthorities"))
+	/// Replaces the current set, or the next set if `next`, with `keys`.
+	fn put_set(next: bool, keys: Vec<AuthorityId>) {
+		let count = keys.len() as u32;
+		if count > T::MaxAuthorities::get() {
+			log::warn!(target: "runtime::pq-seal", "PQ seal authorities exceed MaxAuthorities");
+		}
+		let old_count =
+			if next { NextAuthorityCount::<T>::get() } else { AuthorityCount::<T>::get() };
+		for (index, key) in (0u32..).zip(keys) {
+			if next {
+				NextAuthorities::<T>::insert(index, key);
+			} else {
+				Authorities::<T>::insert(index, key);
+			}
+		}
+		for index in count..old_count {
+			if next {
+				NextAuthorities::<T>::remove(index);
+			} else {
+				Authorities::<T>::remove(index);
+			}
+		}
+		if next {
+			NextAuthorityCount::<T>::put(count);
+		} else {
+			AuthorityCount::<T>::put(count);
+		}
 	}
 
 	/// The keys of `validators`, and how many of them are placeholders.
@@ -178,9 +221,9 @@ impl<T: Config> OneSessionHandler<T::AccountId> for Pallet<T> {
 		I: Iterator<Item = (&'a T::AccountId, AuthorityId)>,
 	{
 		let (keys, placeholders) = Self::keys_and_placeholders(validators);
-		let keys = Self::bound(keys);
-		Authorities::<T>::put(&keys);
-		NextAuthorities::<T>::put(keys);
+		Self::put_set(false, keys.clone());
+		Self::put_set(true, keys);
+		// At genesis the current and queued sets are the same list.
 		PlaceholderKeys::<T>::put(placeholders.saturating_mul(2));
 	}
 
@@ -190,8 +233,8 @@ impl<T: Config> OneSessionHandler<T::AccountId> for Pallet<T> {
 	{
 		let (current, current_placeholders) = Self::keys_and_placeholders(validators);
 		let (queued, queued_placeholders) = Self::keys_and_placeholders(queued_validators);
-		Authorities::<T>::put(Self::bound(current));
-		NextAuthorities::<T>::put(Self::bound(queued));
+		Self::put_set(false, current);
+		Self::put_set(true, queued);
 		PlaceholderKeys::<T>::put(current_placeholders.saturating_add(queued_placeholders));
 	}
 

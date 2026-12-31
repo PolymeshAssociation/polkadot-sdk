@@ -874,6 +874,7 @@ pub struct BlockImportOperation<Block: BlockT> {
 	pending_block: Option<PendingBlock<Block>>,
 	aux_ops: Vec<(Vec<u8>, Option<Vec<u8>>)>,
 	finalized_blocks: Vec<(Block::Hash, Option<Justification>)>,
+	appended_justifications: Vec<(Block::Hash, Justification)>,
 	set_head: Option<Block::Hash>,
 	commit_state: bool,
 	create_gap: bool,
@@ -1028,6 +1029,15 @@ impl<Block: BlockT> sc_client_api::backend::BlockImportOperation<Block>
 		justification: Option<Justification>,
 	) -> ClientResult<()> {
 		self.finalized_blocks.push((block, justification));
+		Ok(())
+	}
+
+	fn append_justification(
+		&mut self,
+		block: Block::Hash,
+		justification: Justification,
+	) -> ClientResult<()> {
+		self.appended_justifications.push((block, justification));
 		Ok(())
 	}
 
@@ -1496,6 +1506,7 @@ impl<Block: BlockT> Backend<Block> {
 		header: &Block::Header,
 		last_finalized: Option<Block::Hash>,
 		justification: Option<Justification>,
+		appended_justifications: Vec<Justification>,
 		current_transaction_justifications: &mut HashMap<Block::Hash, Justification>,
 		remove_displaced: bool,
 	) -> ClientResult<MetaUpdate<Block>> {
@@ -1513,12 +1524,27 @@ impl<Block: BlockT> Backend<Block> {
 			remove_displaced,
 		)?;
 
-		if let Some(justification) = justification {
+		let mut justifications = justification.clone().map(Justifications::from);
+		for appended in appended_justifications {
+			match &mut justifications {
+				Some(justifications) => {
+					if !justifications.append(appended) {
+						return Err(ClientError::BadJustification(
+							"Duplicate consensus engine ID".into(),
+						));
+					}
+				},
+				None => justifications = Some(Justifications::from(appended)),
+			}
+		}
+		if let Some(justifications) = justifications {
 			transaction.set_from_vec(
 				columns::JUSTIFICATIONS,
 				&utils::number_and_hash_to_lookup_key(number, hash)?,
-				Justifications::from(justification.clone()).encode(),
+				justifications.encode(),
 			);
+		}
+		if let Some(justification) = justification {
 			current_transaction_justifications.insert(hash, justification);
 		}
 		Ok(MetaUpdate { hash, number, is_best: false, is_finalized: true, with_state })
@@ -1590,20 +1616,29 @@ impl<Block: BlockT> Backend<Block> {
 
 		let mut current_transaction_justifications: HashMap<Block::Hash, Justification> =
 			HashMap::new();
+		let mut appended_justifications = operation.appended_justifications;
 		let mut finalized_blocks = operation.finalized_blocks.into_iter().peekable();
 		while let Some((block_hash, justification)) = finalized_blocks.next() {
 			let block_header = self.blockchain.expect_header(block_hash)?;
+			let (appended, rest) = appended_justifications
+				.into_iter()
+				.partition::<Vec<_>, _>(|(hash, _)| *hash == block_hash);
+			appended_justifications = rest;
 			meta_updates.push(self.finalize_block_with_transaction(
 				&mut transaction,
 				block_hash,
 				&block_header,
 				Some(last_finalized_hash),
 				justification,
+				appended.into_iter().map(|(_, justification)| justification).collect(),
 				&mut current_transaction_justifications,
 				finalized_blocks.peek().is_none(),
 			)?);
 			last_finalized_hash = block_hash;
 			last_finalized_num = *block_header.number();
+		}
+		if !appended_justifications.is_empty() {
+			return Err(ClientError::NotInFinalizedChain);
 		}
 
 		let imported = if let Some(pending_block) = operation.pending_block {
@@ -2303,6 +2338,7 @@ impl<Block: BlockT> sc_client_api::backend::Backend<Block> for Backend<Block> {
 			offchain_storage_updates: Default::default(),
 			aux_ops: Vec::new(),
 			finalized_blocks: Vec::new(),
+			appended_justifications: Vec::new(),
 			set_head: None,
 			commit_state: false,
 			create_gap: true,
@@ -2359,6 +2395,7 @@ impl<Block: BlockT> sc_client_api::backend::Backend<Block> for Backend<Block> {
 			&header,
 			None,
 			justification,
+			Vec::new(),
 			&mut current_transaction_justifications,
 			true,
 		)?;
@@ -3976,6 +4013,44 @@ pub(crate) mod tests {
 			just
 		};
 		assert_eq!(backend.blockchain().justifications(block1).unwrap(), Some(justifications),);
+	}
+
+	#[test]
+	fn test_append_justification_in_finalizing_op() {
+		use sc_client_api::blockchain::Backend as BlockChainBackend;
+
+		let backend = Backend::<Block>::new_test(10, 10);
+
+		let block0 = insert_header(&backend, 0, Default::default(), None, Default::default());
+		let block1 = insert_header(&backend, 1, block0, None, Default::default());
+		let block2 = insert_header(&backend, 2, block1, None, Default::default());
+
+		let just0 = (CONS0_ENGINE_ID, vec![1, 2, 3]);
+		let just1 = (CONS1_ENGINE_ID, vec![4, 5]);
+		{
+			let mut op = backend.begin_operation().unwrap();
+			backend.begin_state_operation(&mut op, block0).unwrap();
+			op.mark_finalized(block1, Some(just0.clone())).unwrap();
+			op.append_justification(block1, just1.clone()).unwrap();
+			backend.commit_operation(op).unwrap();
+		}
+		let mut justifications = Justifications::from(just0);
+		justifications.append(just1.clone());
+		assert_eq!(backend.blockchain().justifications(block1).unwrap(), Some(justifications));
+
+		// Not finalized by the operation.
+		let mut op = backend.begin_operation().unwrap();
+		backend.begin_state_operation(&mut op, block1).unwrap();
+		op.append_justification(block2, just1.clone()).unwrap();
+		assert!(matches!(backend.commit_operation(op), Err(ClientError::NotInFinalizedChain)));
+
+		// Two of one engine.
+		let mut op = backend.begin_operation().unwrap();
+		backend.begin_state_operation(&mut op, block1).unwrap();
+		op.mark_finalized(block2, Some(just1.clone())).unwrap();
+		op.append_justification(block2, (CONS1_ENGINE_ID, vec![6])).unwrap();
+		assert!(matches!(backend.commit_operation(op), Err(ClientError::BadJustification(_))));
+		assert_eq!(backend.blockchain().info().finalized_hash, block1);
 	}
 
 	#[test]
